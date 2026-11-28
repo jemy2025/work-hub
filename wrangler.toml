@@ -1,13 +1,19 @@
+# For local development only (`node build.mjs && npx wrangler dev`).
+# Production deploys use ./scripts/deploy.sh app.
 name = "work-hub"
-pages_build_output_dir = "dist"
+main = "dist/worker.js"
+no_bundle = true
 compatibility_date = "2025-09-01"
-compatibility_flags = ["nodejs_compat"]
+account_id = "df8fa68b7be5439c85244e798665edbe"
 
 [vars]
-SITE_URL = "https://work-hub-0lb.pages.dev"
+SITE_URL = "https://work-hub.mylife2scool.workers.dev"
 VAPID_PUBLIC_KEY = "BF8ajBdt0vVxY3dQHbtTie9PzOGBlhZcV7tgwTyhaPXytaa4ujMI4kjUODj6liNvL5-x2uzm_dJK5_skxO--ygM"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "work-hub-db"
-database_id = "50e48313-0e2d-4fd9-9ad6-3b951446df08"
+database_id = "eba2e50b-a0e7-44bd-be68-af9a48b3f7da"
+
+[triggers]
+crons = ["* * * * *"]

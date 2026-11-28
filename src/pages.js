@@ -1,7 +1,7 @@
-// Cloudflare Pages advanced-mode worker: JSON API, MCP endpoint, static assets.
+// HTTP handler: JSON API, MCP endpoint, embedded static files.
 import {
   UserError, listProjects, getProject, createProject, updateProject, createSchedule, updateSchedule,
-  listSchedules, getSchedule, sendPushToAll, nowIso, runDueNotifications,
+  listSchedules, getSchedule, sendPushToAll, nowIso,
 } from './shared.js';
 import {
   hashPassword, verifyPassword, getSetting, setSetting, createSession, destroySession, isLoggedIn,
@@ -256,13 +256,6 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     try {
-      // Called every minute by an external scheduler to send due notifications.
-      const cron = url.pathname.match(/^\/cron\/([A-Za-z0-9_-]+)\/?$/);
-      if (cron) {
-        if (!env.CRON_SECRET || !safeEqual(cron[1], env.CRON_SECRET)) return new Response('Not found', { status: 404 });
-        const out = await runDueNotifications(env);
-        return json({ ok: true, sent: out });
-      }
       if (url.pathname.startsWith('/api/')) return await api(req, env, url);
       const mcp = url.pathname.match(/^\/mcp\/([A-Za-z0-9_-]+)\/?$/);
       if (mcp) {
