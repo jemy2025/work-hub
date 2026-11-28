@@ -1,0 +1,13 @@
+name = "work-hub"
+pages_build_output_dir = "dist"
+compatibility_date = "2025-09-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+SITE_URL = "https://work-hub-0lb.pages.dev"
+VAPID_PUBLIC_KEY = "BF8ajBdt0vVxY3dQHbtTie9PzOGBlhZcV7tgwTyhaPXytaa4ujMI4kjUODj6liNvL5-x2uzm_dJK5_skxO--ygM"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "work-hub-db"
+database_id = "50e48313-0e2d-4fd9-9ad6-3b951446df08"

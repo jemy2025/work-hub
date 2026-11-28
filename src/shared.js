@@ -1,0 +1,276 @@
+// Shared logic for the Pages app (API + MCP) and the cron worker.
+import { buildPushPayload } from '@block65/webcrypto-web-push';
+
+export const REMIND_OPTIONS = { at: 0, '10m': 10, '1h': 60, '1d': 1440 };
+export const REMIND_LABELS = { at: '정각', '10m': '10분 전', '1h': '1시간 전', '1d': '하루 전' };
+// 시간이 없는 일정은 그날 오전 9시(한국 시간)를 기준으로 알림 시각을 계산한다.
+export const DEFAULT_TIME_FOR_DATE_ONLY = '09:00';
+const KST_OFFSET_MIN = 9 * 60;
+
+export class UserError extends Error {}
+
+export function nowIso() {
+  return new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+export function todayKst() {
+  return new Date(Date.now() + KST_OFFSET_MIN * 60000).toISOString().slice(0, 10);
+}
+
+export function nowKstTime() {
+  return new Date(Date.now() + KST_OFFSET_MIN * 60000).toISOString().slice(11, 16);
+}
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export function validDate(d) {
+  if (!DATE_RE.test(d)) return false;
+  const t = new Date(d + 'T00:00:00Z');
+  return !isNaN(t) && t.toISOString().slice(0, 10) === d;
+}
+
+export function computeNotifyAt(date, time, remind) {
+  const t = time || DEFAULT_TIME_FOR_DATE_ONLY;
+  const utcMs = Date.parse(`${date}T${t}:00Z`) - KST_OFFSET_MIN * 60000;
+  const ms = utcMs - (REMIND_OPTIONS[remind] ?? 0) * 60000;
+  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+// 이미 지난 알림 시각이면 다시 울리지 않도록 notified=1 로 둔다.
+function notifiedFlag(notifyAt) {
+  return Date.parse(notifyAt) < Date.now() - 60000 ? 1 : 0;
+}
+
+function cleanText(v, max = 20000) {
+  if (v === undefined || v === null) return '';
+  return String(v).slice(0, max);
+}
+
+function normTime(v) {
+  if (v === undefined || v === null || v === '') return null;
+  const s = String(v).trim();
+  const m = s.match(/^(\d{1,2}):(\d{2})$/);
+  const fixed = m ? m[1].padStart(2, '0') + ':' + m[2] : s;
+  if (!TIME_RE.test(fixed)) throw new UserError(`시간 형식이 올바르지 않습니다: "${v}" (HH:MM, 24시간제)`);
+  return fixed;
+}
+
+function normDate(v) {
+  const s = String(v ?? '').trim();
+  if (!validDate(s)) throw new UserError(`날짜 형식이 올바르지 않습니다: "${v}" (YYYY-MM-DD)`);
+  return s;
+}
+
+function normRemind(v) {
+  if (v === undefined || v === null || v === '') return 'at';
+  if (!(v in REMIND_OPTIONS)) throw new UserError(`알림 값이 올바르지 않습니다: "${v}" (at, 10m, 1h, 1d 중 하나)`);
+  return v;
+}
+
+// ---------- projects ----------
+
+export async function listProjects(db) {
+  const { results } = await db.prepare('SELECT * FROM projects ORDER BY sort_order, id').all();
+  return results;
+}
+
+export async function getProject(db, id) {
+  return db.prepare('SELECT * FROM projects WHERE id = ?').bind(id).first();
+}
+
+export async function createProject(db, name) {
+  name = cleanText(name, 200).trim();
+  if (!name) throw new UserError('프로젝트 이름이 비어 있습니다.');
+  const exists = await db.prepare('SELECT id FROM projects WHERE lower(name) = lower(?)').bind(name).first();
+  if (exists) throw new UserError(`같은 이름의 프로젝트가 이미 있습니다: ${name}`);
+  const max = await db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM projects').first();
+  const row = await db
+    .prepare('INSERT INTO projects (name, sort_order) VALUES (?, ?) RETURNING *')
+    .bind(name, (max?.m ?? 0) + 1)
+    .first();
+  return row;
+}
+
+const HANDOFF_FIELDS = ['current_status', 'next_steps', 'decisions', 'current_chat_link'];
+
+export async function updateProject(db, id, patch, by) {
+  const p = await getProject(db, id);
+  if (!p) throw new UserError('프로젝트를 찾을 수 없습니다.');
+  const sets = [];
+  const vals = [];
+  if (patch.name !== undefined) {
+    const name = cleanText(patch.name, 200).trim();
+    if (!name) throw new UserError('프로젝트 이름이 비어 있습니다.');
+    const dup = await db.prepare('SELECT id FROM projects WHERE lower(name) = lower(?) AND id != ?').bind(name, id).first();
+    if (dup) throw new UserError(`같은 이름의 프로젝트가 이미 있습니다: ${name}`);
+    sets.push('name = ?');
+    vals.push(name);
+  }
+  let handoffChanged = false;
+  for (const f of HANDOFF_FIELDS) {
+    if (patch[f] !== undefined) {
+      sets.push(`${f} = ?`);
+      vals.push(cleanText(patch[f]));
+      handoffChanged = true;
+    }
+  }
+  if (handoffChanged) {
+    sets.push('handoff_updated_at = ?', 'handoff_updated_by = ?');
+    vals.push(nowIso(), by);
+  }
+  if (!sets.length) return p;
+  return db
+    .prepare(`UPDATE projects SET ${sets.join(', ')} WHERE id = ? RETURNING *`)
+    .bind(...vals, id)
+    .first();
+}
+
+// ---------- schedules ----------
+
+export async function getSchedule(db, id) {
+  return db
+    .prepare('SELECT s.*, p.name AS project_name FROM schedules s JOIN projects p ON p.id = s.project_id WHERE s.id = ?')
+    .bind(id)
+    .first();
+}
+
+export async function createSchedule(db, input, by) {
+  const project = await getProject(db, input.project_id);
+  if (!project) throw new UserError('프로젝트를 찾을 수 없습니다.');
+  const title = cleanText(input.title, 500).trim();
+  if (!title) throw new UserError('일정 제목이 비어 있습니다.');
+  const date = normDate(input.date);
+  const time = normTime(input.time);
+  const remind = normRemind(input.remind);
+  const done = input.done ? 1 : 0;
+  const notifyAt = computeNotifyAt(date, time, remind);
+  const ts = nowIso();
+  const row = await db
+    .prepare(
+      `INSERT INTO schedules (project_id, title, date, time, content, done, done_note, done_at, remind, notify_at, notified, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
+    )
+    .bind(
+      project.id, title, date, time, cleanText(input.content), done, cleanText(input.done_note),
+      done ? ts : null, remind, notifyAt, notifiedFlag(notifyAt), by, ts, ts
+    )
+    .first();
+  return getSchedule(db, row.id);
+}
+
+export async function updateSchedule(db, id, patch) {
+  const s = await getSchedule(db, id);
+  if (!s) throw new UserError(`일정을 찾을 수 없습니다: id ${id}`);
+  const next = { ...s };
+  if (patch.project_id !== undefined) {
+    const p = await getProject(db, patch.project_id);
+    if (!p) throw new UserError('프로젝트를 찾을 수 없습니다.');
+    next.project_id = p.id;
+  }
+  if (patch.title !== undefined) {
+    next.title = cleanText(patch.title, 500).trim();
+    if (!next.title) throw new UserError('일정 제목이 비어 있습니다.');
+  }
+  if (patch.date !== undefined) next.date = normDate(patch.date);
+  if (patch.time !== undefined) next.time = normTime(patch.time);
+  if (patch.remind !== undefined) next.remind = normRemind(patch.remind);
+  if (patch.content !== undefined) next.content = cleanText(patch.content);
+  if (patch.done_note !== undefined) next.done_note = cleanText(patch.done_note);
+  if (patch.done !== undefined) {
+    const d = patch.done ? 1 : 0;
+    if (d !== s.done) next.done_at = d ? nowIso() : null;
+    next.done = d;
+  }
+  const timingChanged = next.date !== s.date || next.time !== s.time || next.remind !== s.remind;
+  if (timingChanged) {
+    next.notify_at = computeNotifyAt(next.date, next.time, next.remind);
+    next.notified = notifiedFlag(next.notify_at);
+  }
+  await db
+    .prepare(
+      `UPDATE schedules SET project_id=?, title=?, date=?, time=?, content=?, done=?, done_note=?, done_at=?, remind=?, notify_at=?, notified=?, updated_at=? WHERE id=?`
+    )
+    .bind(
+      next.project_id, next.title, next.date, next.time, next.content, next.done, next.done_note,
+      next.done_at, next.remind, next.notify_at, next.notified, nowIso(), id
+    )
+    .run();
+  return getSchedule(db, id);
+}
+
+export async function listSchedules(db, { from, to, project_id, include_done = true } = {}) {
+  const where = [];
+  const vals = [];
+  if (from) { where.push('s.date >= ?'); vals.push(normDate(from)); }
+  if (to) { where.push('s.date <= ?'); vals.push(normDate(to)); }
+  if (project_id) { where.push('s.project_id = ?'); vals.push(project_id); }
+  if (!include_done) where.push('s.done = 0');
+  const sql = `SELECT s.*, p.name AS project_name FROM schedules s JOIN projects p ON p.id = s.project_id
+    ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+    ORDER BY s.date, (s.time IS NULL), s.time, s.id LIMIT 2000`;
+  const { results } = await db.prepare(sql).bind(...vals).all();
+  return results;
+}
+
+// ---------- push ----------
+
+export async function sendPushToAll(env, message) {
+  const { results: subs } = await env.DB.prepare('SELECT * FROM push_subs').all();
+  const vapid = {
+    subject: env.SITE_URL,
+    publicKey: env.VAPID_PUBLIC_KEY,
+    privateKey: env.VAPID_PRIVATE_KEY,
+  };
+  let sent = 0;
+  const errors = [];
+  for (const sub of subs) {
+    try {
+      const payload = await buildPushPayload(
+        { data: JSON.stringify(message), options: { ttl: 3600, urgency: 'high' } },
+        { endpoint: sub.endpoint, expirationTime: null, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+        vapid
+      );
+      const res = await fetch(sub.endpoint, payload);
+      if (res.status === 404 || res.status === 410) {
+        await env.DB.prepare('DELETE FROM push_subs WHERE id = ?').bind(sub.id).run();
+      } else if (!res.ok) {
+        errors.push(`${res.status} ${(await res.text()).slice(0, 200)}`);
+      } else {
+        sent++;
+      }
+    } catch (e) {
+      errors.push(String(e?.message || e));
+    }
+  }
+  return { sent, total: subs.length, errors };
+}
+
+export function scheduleNotification(s) {
+  const when = s.time ? `${s.date} ${s.time}` : `${s.date} (시간 미정)`;
+  const prefix = s.remind === 'at' ? '' : `[${REMIND_LABELS[s.remind]}] `;
+  return {
+    title: `${prefix}${s.project_name} · ${s.title}`,
+    body: [when, s.content].filter(Boolean).join('\n').slice(0, 300),
+    url: `/#/project/${s.project_id}`,
+    tag: `schedule-${s.id}`,
+  };
+}
+
+export async function runDueNotifications(env) {
+  const now = nowIso();
+  const { results } = await env.DB.prepare(
+    `SELECT s.*, p.name AS project_name FROM schedules s JOIN projects p ON p.id = s.project_id
+     WHERE s.notified = 0 AND s.done = 0 AND s.notify_at <= ? ORDER BY s.notify_at LIMIT 50`
+  )
+    .bind(now)
+    .all();
+  const out = [];
+  for (const s of results) {
+    // 먼저 표시해서 중복 발송을 막는다.
+    const upd = await env.DB.prepare('UPDATE schedules SET notified = 1 WHERE id = ? AND notified = 0').bind(s.id).run();
+    if (!upd.meta.changes) continue;
+    out.push({ id: s.id, ...(await sendPushToAll(env, scheduleNotification(s))) });
+  }
+  return out;
+}

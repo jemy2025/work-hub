@@ -1,0 +1,840 @@
+// Work Hub front-end (vanilla JS, hash routing).
+const $app = document.getElementById('app');
+const $modal = document.getElementById('modal-root');
+const $toast = document.getElementById('toast');
+
+const REMIND = [
+  ['at', '정각'],
+  ['10m', '10분 전'],
+  ['1h', '1시간 전'],
+  ['1d', '하루 전'],
+];
+const REMIND_LABEL = Object.fromEntries(REMIND);
+const DOW = ['일', '월', '화', '수', '목', '금', '토'];
+const BY_LABEL = { web: '직접', claude: 'Claude' };
+
+// ---------- utils ----------
+const esc = (s) =>
+  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+function todayKst() {
+  return new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+}
+function addDays(date, n) {
+  const d = new Date(date + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+function dow(date) {
+  return new Date(date + 'T00:00:00Z').getUTCDay();
+}
+function mondayOf(date) {
+  const w = dow(date);
+  return addDays(date, w === 0 ? -6 : 1 - w);
+}
+function fmtMD(date) {
+  const [, m, d] = date.split('-');
+  return `${Number(m)}/${Number(d)}`;
+}
+function fmtDateLong(date) {
+  return `${fmtMD(date)} (${DOW[dow(date)]})`;
+}
+function fmtStamp(iso) {
+  if (!iso) return '';
+  const k = new Date(Date.parse(iso) + 9 * 3600000).toISOString();
+  return `${k.slice(0, 10)} ${k.slice(11, 16)}`;
+}
+function safeUrl(u) {
+  const s = String(u || '').trim();
+  if (!s) return '';
+  if (/^https?:\/\//i.test(s)) return s;
+  if (/^[\w.-]+\.[a-z]{2,}(\/|$)/i.test(s)) return 'https://' + s;
+  return '';
+}
+function linkHtml(u, text) {
+  const href = safeUrl(u);
+  return href
+    ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(text ?? u)}</a>`
+    : esc(text ?? u);
+}
+function toast(msg) {
+  $toast.textContent = msg;
+  $toast.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => $toast.classList.remove('show'), 2400);
+}
+async function copy(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('복사했습니다.');
+  } catch {
+    prompt('복사하세요:', text);
+  }
+}
+
+async function api(method, path, data) {
+  const res = await fetch('/api' + path, {
+    method,
+    headers: data !== undefined ? { 'Content-Type': 'application/json' } : {},
+    body: data !== undefined ? JSON.stringify(data) : undefined,
+    credentials: 'same-origin',
+  });
+  let out = null;
+  try { out = await res.json(); } catch {}
+  if (res.status === 401 && !path.startsWith('/auth/')) {
+    boot();
+    throw new Error('로그인이 필요합니다.');
+  }
+  if (!res.ok) throw new Error(out?.error || `오류 (${res.status})`);
+  return out;
+}
+
+async function run(fn) {
+  try {
+    return await fn();
+  } catch (e) {
+    toast(e.message || String(e));
+    throw e;
+  }
+}
+
+// ---------- modal ----------
+function openModal(html, onMount) {
+  $modal.innerHTML = `<div class="modal-back"><div class="modal" role="dialog" aria-modal="true">${html}</div></div>`;
+  const back = $modal.firstElementChild;
+  back.addEventListener('mousedown', (e) => { if (e.target === back) closeModal(); });
+  const first = back.querySelector('input:not([type=checkbox]), textarea, select');
+  onMount?.(back.querySelector('.modal'));
+  setTimeout(() => first?.focus(), 30);
+}
+function closeModal() {
+  $modal.innerHTML = '';
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $modal.innerHTML) closeModal();
+});
+
+function confirmModal(message, okLabel = '삭제') {
+  return new Promise((resolve) => {
+    openModal(
+      `<h3>확인</h3><p style="white-space:pre-wrap">${esc(message)}</p>
+       <div class="foot"><span class="spacer"></span>
+       <button class="btn" data-a="no">취소</button><button class="btn primary" data-a="yes">${esc(okLabel)}</button></div>`,
+      (m) => {
+        m.querySelector('[data-a=no]').onclick = () => { closeModal(); resolve(false); };
+        m.querySelector('[data-a=yes]').onclick = () => { closeModal(); resolve(true); };
+      }
+    );
+  });
+}
+
+// ---------- state ----------
+const state = {
+  projects: [],
+  gridStart: mondayOf(todayKst()),
+  gridDays: 14,
+};
+
+async function loadProjects() {
+  state.projects = await api('GET', '/projects');
+  return state.projects;
+}
+
+// ---------- auth screens ----------
+async function boot() {
+  closeModal();
+  let st;
+  try {
+    st = await api('GET', '/auth/state');
+  } catch (e) {
+    $app.innerHTML = `<div class="boot">서버에 연결할 수 없습니다. 잠시 후 새로고침하세요.<br><span class="small">${esc(e.message)}</span></div>`;
+    return;
+  }
+  if (st.setup_needed) return renderSetup();
+  if (!st.logged_in) return renderLogin();
+  await loadProjects();
+  if (!window.__routed) {
+    window.addEventListener('hashchange', route);
+    window.__routed = true;
+  }
+  route();
+}
+
+function renderSetup() {
+  $app.innerHTML = `
+    <div class="auth">
+      <h1>Work Hub 처음 설정</h1>
+      <p>전달받은 설정 코드를 입력하고, 앞으로 쓸 비밀번호를 정하세요.</p>
+      <form id="f">
+        <label class="field"><span>설정 코드</span><input type="text" name="code" autocomplete="off" required></label>
+        <label class="field"><span>새 비밀번호 (8자 이상)</span><input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
+        <label class="field"><span>비밀번호 확인</span><input type="password" name="password2" autocomplete="new-password" minlength="8" required></label>
+        <div class="err" id="err"></div>
+        <button class="btn primary" style="width:100%">설정 완료</button>
+      </form>
+    </div>`;
+  $app.querySelector('#f').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const $err = $app.querySelector('#err');
+    if (f.get('password') !== f.get('password2')) return ($err.textContent = '비밀번호 확인이 일치하지 않습니다.');
+    try {
+      await api('POST', '/auth/setup', { code: f.get('code'), password: f.get('password') });
+      location.hash = '#/';
+      boot();
+    } catch (er) {
+      $err.textContent = er.message;
+    }
+  };
+}
+
+function renderLogin() {
+  $app.innerHTML = `
+    <div class="auth">
+      <h1>Work Hub</h1>
+      <p>비밀번호를 입력하세요.</p>
+      <form id="f">
+        <input type="text" name="username" value="owner" autocomplete="username" hidden>
+        <label class="field"><span>비밀번호</span><input type="password" name="password" autocomplete="current-password" required autofocus></label>
+        <div class="err" id="err"></div>
+        <button class="btn primary" style="width:100%">로그인</button>
+      </form>
+    </div>`;
+  $app.querySelector('#f').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try {
+      await api('POST', '/auth/login', { password: f.get('password') });
+      boot();
+    } catch (er) {
+      $app.querySelector('#err').textContent = er.message;
+    }
+  };
+}
+
+// ---------- layout ----------
+function shell(active, inner, wide = false) {
+  const nav = [
+    ['grid', '#/', '일정표'],
+    ['accounts', '#/accounts', '계정'],
+    ['settings', '#/settings', '설정'],
+  ];
+  $app.innerHTML = `
+    <header class="topbar">
+      <div class="brand">Work Hub</div>
+      <nav class="nav">${nav
+        .map(([k, h, l]) => `<a href="${h}" class="${active === k ? 'active' : ''}">${l}</a>`)
+        .join('')}</nav>
+    </header>
+    <main class="${wide ? 'wide' : ''}">${inner}</main>`;
+  return $app.querySelector('main');
+}
+
+function route() {
+  closeModal();
+  const h = location.hash.replace(/^#/, '') || '/';
+  let m;
+  if ((m = h.match(/^\/project\/(\d+)/))) return run(() => renderProject(Number(m[1])));
+  if (h.startsWith('/accounts')) return run(renderAccounts);
+  if (h.startsWith('/settings')) return run(renderSettings);
+  return run(renderGrid);
+}
+
+// ---------- schedule modal ----------
+function scheduleModal({ schedule, projectId, date, onSaved }) {
+  const s = schedule || {};
+  const isNew = !s.id;
+  const projects = state.projects;
+  if (!projects.length) {
+    toast('먼저 프로젝트를 만드세요.');
+    return;
+  }
+  const pid = s.project_id ?? projectId ?? projects[0].id;
+  openModal(
+    `<h3>${isNew ? '일정 등록' : '일정 수정'}</h3>
+    <form id="sf">
+      <label class="field"><span>프로젝트</span>
+        <select name="project_id">${projects
+          .map((p) => `<option value="${p.id}" ${p.id === pid ? 'selected' : ''}>${esc(p.name)}</option>`)
+          .join('')}</select></label>
+      <label class="field"><span>제목</span><input type="text" name="title" value="${esc(s.title)}" required maxlength="500"></label>
+      <div class="row">
+        <label class="field"><span>날짜</span><input type="date" name="date" value="${esc(s.date || date || todayKst())}" required></label>
+        <label class="field"><span>시간 (선택)</span><input type="time" name="time" value="${esc(s.time || '')}"></label>
+      </div>
+      <label class="field"><span>알림</span>
+        <select name="remind">${REMIND.map(
+          ([v, l]) => `<option value="${v}" ${(s.remind || 'at') === v ? 'selected' : ''}>${l}</option>`
+        ).join('')}</select>
+        <span class="meta" style="margin-top:4px">시간을 비워 두면 그날 오전 9시를 기준으로 알립니다.</span></label>
+      <label class="field"><span>내용</span><textarea name="content" rows="3">${esc(s.content)}</textarea></label>
+      <label class="check" style="margin-bottom:10px"><input type="checkbox" name="done" ${s.done ? 'checked' : ''}> 완료</label>
+      <label class="field"><span>완료 내용</span><textarea name="done_note" rows="3" placeholder="무엇을 했고 결과가 어떤지">${esc(s.done_note)}</textarea></label>
+      ${!isNew ? `<div class="meta" style="margin-bottom:8px">등록: ${BY_LABEL[s.created_by] || esc(s.created_by)} · ${fmtStamp(s.created_at)}${s.done_at ? ` · 완료: ${fmtStamp(s.done_at)}` : ''}</div>` : ''}
+      <div class="foot">
+        ${!isNew ? '<button type="button" class="btn danger" id="del">삭제</button>' : ''}
+        <span class="spacer"></span>
+        <button type="button" class="btn" id="cancel">취소</button>
+        <button class="btn primary">저장</button>
+      </div>
+    </form>`,
+    (m) => {
+      m.querySelector('#cancel').onclick = closeModal;
+      m.querySelector('#del')?.addEventListener('click', async () => {
+        if (!(await confirmModal(`"${s.title}" 일정을 삭제할까요?\n삭제하면 되돌릴 수 없습니다.`))) return;
+        await run(() => api('DELETE', `/schedules/${s.id}`));
+        toast('삭제했습니다.');
+        onSaved?.();
+      });
+      m.querySelector('#sf').onsubmit = async (e) => {
+        e.preventDefault();
+        const f = new FormData(e.target);
+        const data = {
+          project_id: Number(f.get('project_id')),
+          title: f.get('title'),
+          date: f.get('date'),
+          time: f.get('time') || null,
+          remind: f.get('remind'),
+          content: f.get('content'),
+          done: f.get('done') === 'on',
+          done_note: f.get('done_note'),
+        };
+        await run(() => (isNew ? api('POST', '/schedules', data) : api('PATCH', `/schedules/${s.id}`, data)));
+        closeModal();
+        toast('저장했습니다.');
+        onSaved?.();
+      };
+    }
+  );
+}
+
+function projectNameModal({ project, onSaved }) {
+  const isNew = !project;
+  openModal(
+    `<h3>${isNew ? '새 프로젝트' : '프로젝트 이름 변경'}</h3>
+     <form id="pf">
+       <label class="field"><span>프로젝트 이름</span><input type="text" name="name" value="${esc(project?.name)}" required maxlength="200"></label>
+       <div class="foot"><span class="spacer"></span><button type="button" class="btn" id="cancel">취소</button><button class="btn primary">저장</button></div>
+     </form>`,
+    (m) => {
+      m.querySelector('#cancel').onclick = closeModal;
+      m.querySelector('#pf').onsubmit = async (e) => {
+        e.preventDefault();
+        const name = new FormData(e.target).get('name');
+        const p = await run(() =>
+          isNew ? api('POST', '/projects', { name }) : api('PATCH', `/projects/${project.id}`, { name })
+        );
+        closeModal();
+        await loadProjects();
+        onSaved?.(p);
+      };
+    }
+  );
+}
+
+// ---------- grid ----------
+async function renderGrid() {
+  const start = state.gridStart;
+  const end = addDays(start, state.gridDays - 1);
+  const main = shell(
+    'grid',
+    `<div class="toolbar">
+      <button class="btn small" id="prev" aria-label="이전 주">◀</button>
+      <button class="btn small" id="today">오늘</button>
+      <button class="btn small" id="next" aria-label="다음 주">▶</button>
+      <span class="title">${fmtMD(start)} ~ ${fmtMD(end)}</span>
+      <span class="spacer"></span>
+      <button class="btn small" id="newp">+ 프로젝트</button>
+      <button class="btn small primary" id="news">+ 일정</button>
+    </div>
+    <div id="gridbox"><div class="muted">불러오는 중…</div></div>`,
+    true
+  );
+  main.querySelector('#prev').onclick = () => { state.gridStart = addDays(state.gridStart, -7); renderGrid(); };
+  main.querySelector('#next').onclick = () => { state.gridStart = addDays(state.gridStart, 7); renderGrid(); };
+  main.querySelector('#today').onclick = () => { state.gridStart = mondayOf(todayKst()); renderGrid(); };
+  main.querySelector('#newp').onclick = () => projectNameModal({ onSaved: () => renderGrid() });
+  main.querySelector('#news').onclick = () => scheduleModal({ onSaved: renderGrid });
+
+  const [projects, schedules] = await Promise.all([
+    loadProjects(),
+    api('GET', `/schedules?from=${start}&to=${end}`),
+  ]);
+  const box = main.querySelector('#gridbox');
+  if (!projects.length) {
+    box.innerHTML = `<div class="card empty-grid"><p>아직 프로젝트가 없습니다.</p><button class="btn primary" id="first">첫 프로젝트 만들기</button></div>`;
+    box.querySelector('#first').onclick = () => projectNameModal({ onSaved: () => renderGrid() });
+    return;
+  }
+  const byKey = {};
+  for (const s of schedules) (byKey[`${s.project_id}|${s.date}`] ||= []).push(s);
+  const today = todayKst();
+  const days = Array.from({ length: state.gridDays }, (_, i) => addDays(start, i));
+
+  box.innerHTML = `<div class="grid-wrap"><table class="grid">
+    <thead><tr><th class="corner">날짜</th>${projects
+      .map(
+        (p) =>
+          `<th><a href="#/project/${p.id}" title="${esc(p.name)}">${esc(p.name)}</a>${
+            p.handoff_updated_at ? `<div class="sub">카드 갱신 ${fmtStamp(p.handoff_updated_at).slice(5)}</div>` : '<div class="sub">&nbsp;</div>'
+          }</th>`
+      )
+      .join('')}</tr></thead>
+    <tbody>${days
+      .map((d) => {
+        const w = dow(d);
+        const cls = [w === 0 ? 'sun weekend' : '', w === 6 ? 'sat weekend' : '', d === today ? 'today' : ''].join(' ');
+        return `<tr class="${cls}"><th><span class="d">${fmtMD(d)}</span><span class="dow">${DOW[w]}</span></th>${projects
+          .map((p) => {
+            const list = byKey[`${p.id}|${d}`] || [];
+            return `<td class="cell" data-p="${p.id}" data-d="${d}">${list
+              .map((s) => {
+                const overdue = !s.done && d < today;
+                return `<div class="chip ${s.done ? 'done' : ''} ${overdue ? 'overdue' : ''}" data-s="${s.id}" title="${esc(s.content)}">
+                  <input type="checkbox" ${s.done ? 'checked' : ''} aria-label="완료">
+                  ${s.time ? `<span class="t">${s.time}</span>` : ''}<span class="ttl">${esc(s.title)}</span>
+                  ${s.created_by === 'claude' ? '<span class="by">C</span>' : ''}
+                </div>`;
+              })
+              .join('')}<div class="add-hint">+ 추가</div></td>`;
+          })
+          .join('')}</tr>`;
+      })
+      .join('')}</tbody></table></div>
+    <p class="meta" style="margin-top:8px">빈 칸을 누르면 그 프로젝트·날짜로 일정을 등록합니다. 체크박스로 바로 완료 처리할 수 있습니다. <span class="by" style="border:1px solid var(--border);border-radius:4px;padding:0 3px">C</span> 표시는 Claude가 등록한 일정입니다.</p>`;
+
+  const sMap = Object.fromEntries(schedules.map((s) => [s.id, s]));
+  const table = box.querySelector('table');
+  table.addEventListener('click', async (e) => {
+    const chip = e.target.closest('.chip');
+    if (chip) {
+      const s = sMap[chip.dataset.s];
+      if (e.target.matches('input[type=checkbox]')) {
+        e.stopPropagation();
+        await run(() => api('PATCH', `/schedules/${s.id}`, { done: e.target.checked }));
+        toast(e.target.checked ? '완료 처리했습니다.' : '미완료로 바꿨습니다.');
+        renderGrid();
+        return;
+      }
+      scheduleModal({ schedule: s, onSaved: renderGrid });
+      return;
+    }
+    const cell = e.target.closest('td.cell');
+    if (cell) scheduleModal({ projectId: Number(cell.dataset.p), date: cell.dataset.d, onSaved: renderGrid });
+  });
+  // keep today visible
+  const todayRow = table.querySelector('tr.today');
+  if (todayRow) {
+    const wrap = box.querySelector('.grid-wrap');
+    wrap.scrollTop = Math.max(0, todayRow.offsetTop - 60);
+  }
+}
+
+// ---------- project page ----------
+async function renderProject(pid) {
+  const main = shell('grid', '<div class="muted">불러오는 중…</div>');
+  const [project, schedules, links] = await Promise.all([
+    api('GET', `/projects/${pid}`).catch(() => null),
+    api('GET', `/schedules?project_id=${pid}`),
+    api('GET', `/links?project_id=${pid}`),
+  ]);
+  if (!project) {
+    main.innerHTML = '<div class="card">프로젝트를 찾을 수 없습니다. <a href="#/">일정표로</a></div>';
+    return;
+  }
+  await loadProjects();
+  const idx = state.projects.findIndex((p) => p.id === pid);
+  const today = todayKst();
+  const open = schedules.filter((s) => !s.done);
+  const done = schedules.filter((s) => s.done).sort((a, b) => String(b.done_at).localeCompare(String(a.done_at)));
+  const reload = () => renderProject(pid);
+
+  const schedItem = (s) => {
+    const overdue = !s.done && s.date < today;
+    return `<li class="item ${s.done ? 'done' : ''}" data-s="${s.id}">
+      <input type="checkbox" ${s.done ? 'checked' : ''} aria-label="완료">
+      <div class="main">
+        <div class="ttl">${esc(s.title)}${overdue ? '<span class="badge warn">지남</span>' : ''}${s.created_by === 'claude' ? '<span class="badge">Claude</span>' : ''}</div>
+        <div class="meta">${fmtDateLong(s.date)}${s.time ? ' ' + s.time : ''} · 알림 ${REMIND_LABEL[s.remind] || ''}</div>
+        ${s.content ? `<div class="desc">${esc(s.content)}</div>` : ''}
+        ${s.done_note ? `<div class="desc"><b>완료 내용:</b> ${esc(s.done_note)}</div>` : ''}
+      </div>
+      <div class="acts"><button class="btn small" data-edit>수정</button></div>
+    </li>`;
+  };
+
+  main.innerHTML = `
+    <div class="page-title">
+      <a href="#/" class="btn small ghost">← 일정표</a>
+      <h1>${esc(project.name)}</h1>
+      <span class="spacer"></span>
+      <button class="btn small" id="left" ${idx <= 0 ? 'disabled' : ''} title="일정표에서 왼쪽으로">◀ 순서</button>
+      <button class="btn small" id="right" ${idx >= state.projects.length - 1 ? 'disabled' : ''} title="일정표에서 오른쪽으로">순서 ▶</button>
+      <button class="btn small" id="rename">이름 변경</button>
+      <button class="btn small danger" id="delp">삭제</button>
+    </div>
+    <div class="cols">
+      <div>
+        <section class="card">
+          <h2>인수인계 카드<span class="spacer"></span><span class="meta">${
+            project.handoff_updated_at
+              ? `마지막 갱신 ${fmtStamp(project.handoff_updated_at)} · ${BY_LABEL[project.handoff_updated_by] || esc(project.handoff_updated_by)}`
+              : '아직 작성 전'
+          }</span></h2>
+          <form id="hf">
+            <label class="field"><span>현재 상태 — 지금 어디까지 진행됐는지</span><textarea name="current_status" rows="4">${esc(project.current_status)}</textarea></label>
+            <label class="field"><span>다음 할 일 — 다음 세션이 바로 이어서 할 작업</span><textarea name="next_steps" rows="4">${esc(project.next_steps)}</textarea></label>
+            <label class="field"><span>결정 사항 / 하지 말 것</span><textarea name="decisions" rows="4">${esc(project.decisions)}</textarea></label>
+            <label class="field"><span>현재 대화 링크</span><input type="text" name="current_chat_link" value="${esc(project.current_chat_link)}" placeholder="https://claude.ai/…">
+              ${safeUrl(project.current_chat_link) ? `<span class="meta" style="margin-top:4px">${linkHtml(project.current_chat_link, '대화 열기 ↗')}</span>` : ''}</label>
+            <div class="foot" style="display:flex"><span class="spacer" style="flex:1"></span><button class="btn primary">카드 저장</button></div>
+          </form>
+        </section>
+        <section class="card">
+          <h2>사이트 링크<span class="spacer"></span><button class="btn small" id="addl">+ 링크</button></h2>
+          ${
+            links.length
+              ? `<ul class="list">${links
+                  .map(
+                    (l) => `<li class="item" data-l="${l.id}"><div class="main">
+                      <div class="ttl">${linkHtml(l.url, l.name)}</div>
+                      <div class="meta" style="overflow-wrap:anywhere">${esc(l.url)}</div>
+                      ${l.memo ? `<div class="desc">${esc(l.memo)}</div>` : ''}</div>
+                      <div class="acts"><button class="btn small" data-edit>수정</button></div></li>`
+                  )
+                  .join('')}</ul>`
+              : '<div class="empty">등록된 링크가 없습니다.</div>'
+          }
+        </section>
+      </div>
+      <div>
+        <section class="card">
+          <h2>일정<span class="spacer"></span><button class="btn small primary" id="adds">+ 일정</button></h2>
+          ${open.length ? `<ul class="list" id="openlist">${open.map(schedItem).join('')}</ul>` : '<div class="empty">남은 일정이 없습니다.</div>'}
+          ${
+            done.length
+              ? `<details><summary>완료한 일정 ${done.length}개</summary><ul class="list" id="donelist">${done.map(schedItem).join('')}</ul></details>`
+              : ''
+          }
+        </section>
+      </div>
+    </div>`;
+
+  const sMap = Object.fromEntries(schedules.map((s) => [s.id, s]));
+  main.querySelectorAll('li[data-s]').forEach((li) => {
+    const s = sMap[li.dataset.s];
+    li.querySelector('[data-edit]').onclick = () => scheduleModal({ schedule: s, onSaved: reload });
+    li.querySelector('input[type=checkbox]').onchange = async (e) => {
+      await run(() => api('PATCH', `/schedules/${s.id}`, { done: e.target.checked }));
+      if (e.target.checked && !s.done_note) {
+        toast('완료 처리했습니다. 완료 내용은 수정에서 적을 수 있습니다.');
+      } else toast(e.target.checked ? '완료 처리했습니다.' : '미완료로 바꿨습니다.');
+      reload();
+    };
+  });
+  main.querySelector('#adds').onclick = () => scheduleModal({ projectId: pid, onSaved: reload });
+
+  main.querySelector('#hf').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    await run(() =>
+      api('PATCH', `/projects/${pid}`, {
+        current_status: f.get('current_status'),
+        next_steps: f.get('next_steps'),
+        decisions: f.get('decisions'),
+        current_chat_link: f.get('current_chat_link'),
+      })
+    );
+    toast('인수인계 카드를 저장했습니다.');
+    reload();
+  };
+
+  const linkModal = (l) => {
+    const isNew = !l;
+    openModal(
+      `<h3>${isNew ? '사이트 링크 추가' : '사이트 링크 수정'}</h3>
+       <form id="lf">
+         <label class="field"><span>이름</span><input type="text" name="name" value="${esc(l?.name)}" required></label>
+         <label class="field"><span>주소</span><input type="text" name="url" value="${esc(l?.url)}" placeholder="https://" required></label>
+         <label class="field"><span>메모</span><textarea name="memo" rows="2">${esc(l?.memo)}</textarea></label>
+         <div class="foot">${!isNew ? '<button type="button" class="btn danger" id="del">삭제</button>' : ''}<span class="spacer"></span>
+           <button type="button" class="btn" id="cancel">취소</button><button class="btn primary">저장</button></div>
+       </form>`,
+      (m) => {
+        m.querySelector('#cancel').onclick = closeModal;
+        m.querySelector('#del')?.addEventListener('click', async () => {
+          if (!(await confirmModal(`"${l.name}" 링크를 삭제할까요?`))) return;
+          await run(() => api('DELETE', `/links/${l.id}`));
+          reload();
+        });
+        m.querySelector('#lf').onsubmit = async (e) => {
+          e.preventDefault();
+          const f = new FormData(e.target);
+          const data = { project_id: pid, name: f.get('name'), url: f.get('url'), memo: f.get('memo') };
+          await run(() => (isNew ? api('POST', '/links', data) : api('PATCH', `/links/${l.id}`, data)));
+          closeModal();
+          reload();
+        };
+      }
+    );
+  };
+  main.querySelector('#addl').onclick = () => linkModal(null);
+  const lMap = Object.fromEntries(links.map((l) => [l.id, l]));
+  main.querySelectorAll('li[data-l] [data-edit]').forEach((b) => {
+    b.onclick = () => linkModal(lMap[b.closest('li').dataset.l]);
+  });
+
+  main.querySelector('#rename').onclick = () => projectNameModal({ project, onSaved: reload });
+  main.querySelector('#delp').onclick = async () => {
+    if (
+      !(await confirmModal(
+        `"${project.name}" 프로젝트를 삭제할까요?\n이 프로젝트의 일정 ${schedules.length}개, 사이트 링크 ${links.length}개, 인수인계 카드가 모두 함께 삭제되며 되돌릴 수 없습니다.`
+      ))
+    )
+      return;
+    await run(() => api('DELETE', `/projects/${pid}`));
+    toast('프로젝트를 삭제했습니다.');
+    location.hash = '#/';
+  };
+  const move = async (dir) => {
+    const ids = state.projects.map((p) => p.id);
+    const j = idx + dir;
+    [ids[idx], ids[j]] = [ids[j], ids[idx]];
+    await run(() => api('POST', '/projects/reorder', { ids }));
+    reload();
+  };
+  main.querySelector('#left').onclick = () => move(-1);
+  main.querySelector('#right').onclick = () => move(1);
+}
+
+// ---------- accounts ----------
+async function renderAccounts() {
+  const main = shell('accounts', '<div class="muted">불러오는 중…</div>');
+  const accounts = await api('GET', '/accounts');
+  const reload = () => renderAccounts();
+  main.innerHTML = `
+    <div class="page-title"><h1>공통 계정</h1><span class="spacer"></span><button class="btn primary small" id="add">+ 계정</button></div>
+    <p class="muted small" style="margin-top:-8px">서비스와 아이디만 보관합니다. 비밀번호는 저장하지 않습니다.</p>
+    <div class="toolbar"><input type="search" id="q" placeholder="서비스, 아이디, 메모 검색" style="max-width:360px"></div>
+    <section class="card"><ul class="list" id="alist"></ul></section>`;
+  const $list = main.querySelector('#alist');
+  const draw = (q = '') => {
+    const ql = q.trim().toLowerCase();
+    const rows = accounts.filter((a) => !ql || [a.service, a.login_id, a.memo, a.url].some((v) => String(v).toLowerCase().includes(ql)));
+    $list.innerHTML = rows.length
+      ? rows
+          .map(
+            (a) => `<li class="item" data-a="${a.id}"><div class="main">
+              <div class="ttl">${a.url ? linkHtml(a.url, a.service) : esc(a.service)}</div>
+              ${a.login_id ? `<div>아이디: <b>${esc(a.login_id)}</b> <button class="btn small ghost" data-copy>복사</button></div>` : ''}
+              ${a.memo ? `<div class="desc">${esc(a.memo)}</div>` : ''}
+            </div><div class="acts"><button class="btn small" data-edit>수정</button></div></li>`
+          )
+          .join('')
+      : `<div class="empty">${accounts.length ? '검색 결과가 없습니다.' : '등록된 계정이 없습니다.'}</div>`;
+    $list.querySelectorAll('li[data-a]').forEach((li) => {
+      const a = accounts.find((x) => x.id === Number(li.dataset.a));
+      li.querySelector('[data-edit]').onclick = () => accountModal(a);
+      li.querySelector('[data-copy]')?.addEventListener('click', () => copy(a.login_id));
+    });
+  };
+  const accountModal = (a) => {
+    const isNew = !a;
+    openModal(
+      `<h3>${isNew ? '계정 추가' : '계정 수정'}</h3>
+       <form id="af">
+         <label class="field"><span>서비스명</span><input type="text" name="service" value="${esc(a?.service)}" placeholder="예: Google, ElevenLabs" required></label>
+         <label class="field"><span>사이트 주소</span><input type="text" name="url" value="${esc(a?.url)}" placeholder="https://"></label>
+         <label class="field"><span>아이디 (이메일)</span><input type="text" name="login_id" value="${esc(a?.login_id)}" autocomplete="off"></label>
+         <label class="field"><span>메모</span><textarea name="memo" rows="3" placeholder="요금제, 용도 등 (비밀번호는 적지 마세요)">${esc(a?.memo)}</textarea></label>
+         <div class="foot">${!isNew ? '<button type="button" class="btn danger" id="del">삭제</button>' : ''}<span class="spacer"></span>
+           <button type="button" class="btn" id="cancel">취소</button><button class="btn primary">저장</button></div>
+       </form>`,
+      (m) => {
+        m.querySelector('#cancel').onclick = closeModal;
+        m.querySelector('#del')?.addEventListener('click', async () => {
+          if (!(await confirmModal(`"${a.service}" 계정 정보를 삭제할까요?`))) return;
+          await run(() => api('DELETE', `/accounts/${a.id}`));
+          reload();
+        });
+        m.querySelector('#af').onsubmit = async (e) => {
+          e.preventDefault();
+          const f = new FormData(e.target);
+          const data = { service: f.get('service'), url: f.get('url'), login_id: f.get('login_id'), memo: f.get('memo') };
+          await run(() => (isNew ? api('POST', '/accounts', data) : api('PATCH', `/accounts/${a.id}`, data)));
+          closeModal();
+          reload();
+        };
+      }
+    );
+  };
+  main.querySelector('#add').onclick = () => accountModal(null);
+  main.querySelector('#q').oninput = (e) => draw(e.target.value);
+  draw();
+}
+
+// ---------- settings ----------
+function urlB64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(base64);
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+function deviceLabel() {
+  const ua = navigator.userAgent;
+  const os = /iPhone|iPad/.test(ua) ? 'iPhone/iPad' : /Android/.test(ua) ? 'Android' : /Mac/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : 'Linux';
+  const br = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : '브라우저';
+  return `${os} · ${br}`;
+}
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+const CLAUDE_INSTRUCTION = `나는 Work Hub 커넥터로 프로젝트와 일정을 관리한다.
+- 프로젝트 작업을 시작하기 전에 반드시 Work Hub의 get_project_briefing으로 해당 프로젝트의 인수인계 카드와 일정을 먼저 읽고, "결정 사항 / 하지 말 것"을 지켜라. 이미 끝난 일을 다시 하지 마라.
+- 작업을 마치거나 중요한 진전이 있으면 update_handoff로 현재 상태와 다음 할 일을 갱신하라.
+- 끝낸 일정은 complete_schedule로 완료 처리하고 무엇을 했는지 기록하라.`;
+
+async function renderSettings() {
+  const main = shell('settings', '<div class="muted">불러오는 중…</div>');
+  const [mcp, devices] = await Promise.all([api('GET', '/mcp'), api('GET', '/push/devices')]);
+  const pushSupported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  let sub = null;
+  if (pushSupported) {
+    const reg = await navigator.serviceWorker.getRegistration();
+    sub = reg ? await reg.pushManager.getSubscription() : null;
+  }
+  const reload = () => renderSettings();
+
+  let pushHtml;
+  if (!pushSupported && isIOS() && !isStandalone()) {
+    pushHtml = `<p>아이폰에서 알림을 받으려면 먼저 홈 화면에 추가해야 합니다.</p>
+      <ol class="small"><li>Safari 아래쪽의 <b>공유</b> 버튼을 누릅니다.</li><li><b>홈 화면에 추가</b>를 누릅니다.</li><li>홈 화면의 Work Hub 아이콘으로 열고, 이 화면에서 알림을 켭니다.</li></ol>`;
+  } else if (!pushSupported) {
+    pushHtml = '<p>이 브라우저는 푸시 알림을 지원하지 않습니다.</p>';
+  } else if (Notification.permission === 'denied') {
+    pushHtml = '<p>이 기기에서 알림이 차단되어 있습니다. 브라우저(또는 휴대폰) 설정에서 이 사이트의 알림을 허용한 뒤 다시 시도하세요.</p>';
+  } else {
+    pushHtml = `<p>이 기기: <b>${sub ? '알림 켜짐' : '알림 꺼짐'}</b></p>
+      <div class="toolbar">${
+        sub ? '<button class="btn" id="poff">이 기기 알림 끄기</button>' : '<button class="btn primary" id="pon">이 기기 알림 켜기</button>'
+      }<button class="btn" id="ptest" ${devices.length ? '' : 'disabled'}>테스트 알림 보내기</button></div>`;
+  }
+
+  main.innerHTML = `
+    <div class="page-title"><h1>설정</h1></div>
+    <div class="cols">
+      <div>
+        <section class="card">
+          <h2>알림</h2>
+          ${pushHtml}
+          <p class="meta">알림은 일정마다 정한 시점(정각, 10분 전, 1시간 전, 하루 전)에 갑니다. 완료한 일정은 알리지 않습니다. 시간이 없는 일정은 그날 오전 9시를 기준으로 계산합니다.</p>
+          <h2 style="margin-top:16px">알림 받는 기기 (${devices.length})</h2>
+          ${
+            devices.length
+              ? `<ul class="list">${devices
+                  .map(
+                    (d) => `<li class="item"><div class="main"><div class="ttl">${esc(d.label || '기기')}</div><div class="meta">등록 ${fmtStamp(d.created_at)}</div></div>
+                    <div class="acts"><button class="btn small danger" data-dev="${d.id}">해제</button></div></li>`
+                  )
+                  .join('')}</ul>`
+              : '<div class="empty">등록된 기기가 없습니다.</div>'
+          }
+        </section>
+        <section class="card">
+          <h2>비밀번호 변경</h2>
+          <form id="pwf">
+            <input type="text" name="username" value="owner" autocomplete="username" hidden>
+            <label class="field"><span>현재 비밀번호</span><input type="password" name="current" autocomplete="current-password" required></label>
+            <label class="field"><span>새 비밀번호 (8자 이상)</span><input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
+            <div class="foot" style="display:flex"><span class="spacer" style="flex:1"></span><button class="btn">변경</button></div>
+          </form>
+        </section>
+        <button class="btn" id="logout">로그아웃</button>
+      </div>
+      <div>
+        <section class="card">
+          <h2>Claude 연결 (커넥터)</h2>
+          <p class="small">아래 주소를 Claude에 커스텀 커넥터로 등록하면, 다른 Claude 대화에서 일정 등록·조회·수정·완료 처리, 프로젝트 생성, 인수인계 카드 읽기와 갱신을 할 수 있습니다. 일정 삭제와 계정 정보는 다룰 수 없습니다.</p>
+          <p class="small"><b>이 주소는 비밀번호와 같습니다.</b> 다른 사람에게 보여 주지 마세요.</p>
+          <code class="box" id="mcpurl">${esc(mcp.url)}</code>
+          <div class="toolbar" style="margin-top:8px"><button class="btn small" id="copymcp">주소 복사</button><button class="btn small danger" id="rot">주소 새로 만들기</button></div>
+          <details><summary>Claude에 등록하는 방법</summary>
+            <ol class="small">
+              <li>claude.ai 에서 <b>설정 → 커넥터</b>로 갑니다.</li>
+              <li><b>커스텀 커넥터 추가</b>를 누르고, 이름은 <b>Work Hub</b>, 주소는 위 주소를 붙여 넣습니다.</li>
+              <li>추가한 뒤 대화창의 도구 메뉴에서 Work Hub가 켜져 있는지 확인합니다.</li>
+            </ol>
+            <p class="small">Claude Code에서는 터미널에서 아래 명령으로 추가합니다.</p>
+            <code class="box">claude mcp add --transport http --scope user work-hub ${esc(mcp.url)}</code>
+          </details>
+        </section>
+        <section class="card">
+          <h2>Claude 사용자 지침에 넣을 문구</h2>
+          <p class="small">claude.ai <b>설정 → 일반 → 개인 맞춤 설정</b>(사용자 지침)에 아래 문구를 넣어 두면, 매번 말하지 않아도 새 대화가 인수인계 카드를 먼저 읽습니다.</p>
+          <code class="box">${esc(CLAUDE_INSTRUCTION)}</code>
+          <div class="toolbar" style="margin-top:8px"><button class="btn small" id="copyins">문구 복사</button></div>
+        </section>
+      </div>
+    </div>`;
+
+  main.querySelector('#copymcp').onclick = () => copy(mcp.url);
+  main.querySelector('#copyins').onclick = () => copy(CLAUDE_INSTRUCTION);
+  main.querySelector('#rot').onclick = async () => {
+    if (!(await confirmModal('주소를 새로 만들면 지금 주소로 연결된 Claude 커넥터는 더 이상 작동하지 않습니다. 새 주소로 다시 등록해야 합니다. 계속할까요?', '새로 만들기'))) return;
+    await run(() => api('POST', '/mcp/rotate'));
+    toast('새 주소를 만들었습니다.');
+    reload();
+  };
+  main.querySelectorAll('[data-dev]').forEach((b) => {
+    b.onclick = async () => {
+      await run(() => api('DELETE', `/push/devices/${b.dataset.dev}`));
+      reload();
+    };
+  });
+  main.querySelector('#pon')?.addEventListener('click', async () => {
+    await run(async () => {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') throw new Error('알림 권한이 허용되지 않았습니다.');
+      const reg = await navigator.serviceWorker.ready;
+      const { publicKey } = await api('GET', '/push/key');
+      const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8Array(publicKey) });
+      await api('POST', '/push/subscribe', { subscription: s.toJSON(), label: deviceLabel() });
+    });
+    toast('이 기기에서 알림을 켰습니다.');
+    reload();
+  });
+  main.querySelector('#poff')?.addEventListener('click', async () => {
+    await run(async () => {
+      const reg = await navigator.serviceWorker.ready;
+      const s = await reg.pushManager.getSubscription();
+      if (s) {
+        await api('POST', '/push/unsubscribe', { endpoint: s.endpoint });
+        await s.unsubscribe();
+      }
+    });
+    toast('이 기기 알림을 껐습니다.');
+    reload();
+  });
+  main.querySelector('#ptest')?.addEventListener('click', async () => {
+    const r = await run(() => api('POST', '/push/test'));
+    toast(r.sent ? `테스트 알림을 ${r.sent}개 기기로 보냈습니다.` : `보내지 못했습니다. ${r.errors?.[0] || ''}`);
+  });
+  main.querySelector('#pwf').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    await run(() => api('POST', '/auth/password', { current: f.get('current'), password: f.get('password') }));
+    e.target.reset();
+    toast('비밀번호를 변경했습니다.');
+  };
+  main.querySelector('#logout').onclick = async () => {
+    await api('POST', '/auth/logout');
+    location.hash = '#/';
+    boot();
+  };
+}
+
+// ---------- start ----------
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
+boot();
