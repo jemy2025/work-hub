@@ -226,8 +226,34 @@ function shell(active, inner, wide = false) {
         .map(([k, h, l]) => `<a href="${h}" class="${active === k ? 'active' : ''}">${l}</a>`)
         .join('')}</nav>
     </header>
-    <main class="${wide ? 'wide' : ''}">${inner}</main>`;
+    <div class="layout ${guideCollapsed() ? 'guide-collapsed' : ''}">
+      <main class="${wide ? 'wide' : ''}">${inner}</main>
+      <aside class="guide" aria-label="Claude 지침서">
+        <div class="guide-head">
+          <b>Claude 지침서</b>
+          <span class="spacer"></span>
+          <button class="btn small primary" data-guide-copy>복사</button>
+          <button class="btn small ghost" data-guide-toggle title="접기">접기 ▸</button>
+        </div>
+        <pre class="guide-text">${esc(CLAUDE_INSTRUCTION)}</pre>
+      </aside>
+      <button class="guide-tab" data-guide-toggle title="지침서 펼치기">◂ 지침서</button>
+    </div>
+    <button class="guide-fab btn primary" data-guide-copy>지침 복사</button>`;
+  $app.querySelectorAll('[data-guide-copy]').forEach((b) => (b.onclick = () => copy(CLAUDE_INSTRUCTION)));
+  $app.querySelectorAll('[data-guide-toggle]').forEach(
+    (b) =>
+      (b.onclick = () => {
+        const next = !guideCollapsed();
+        try { localStorage.setItem('wh_guide_collapsed', next ? '1' : '0'); } catch {}
+        $app.querySelector('.layout').classList.toggle('guide-collapsed', next);
+      })
+  );
   return $app.querySelector('main');
+}
+
+function guideCollapsed() {
+  try { return localStorage.getItem('wh_guide_collapsed') === '1'; } catch { return false; }
 }
 
 function route() {

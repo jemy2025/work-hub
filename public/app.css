@@ -212,3 +212,34 @@ code.box {
   .grid-wrap { max-height: calc(100dvh - 170px); }
   .row.wrap-sm { flex-direction: column; gap: 0; }
 }
+
+/* always-visible Claude guideline panel */
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; align-items: start; }
+.layout.guide-collapsed { grid-template-columns: minmax(0, 1fr) 0; }
+.layout > main { min-width: 0; width: 100%; }
+.guide {
+  position: sticky; top: 57px; height: calc(100vh - 57px); height: calc(100dvh - 57px);
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 14px; background: var(--surface); border-left: 1px solid var(--border);
+}
+.guide-head { display: flex; align-items: center; gap: 6px; }
+.guide-head b { font-size: 15px; }
+.guide-text {
+  flex: 1; overflow: auto; margin: 0; padding: 10px; border-radius: 8px; background: var(--surface-2);
+  font: 13px/1.6 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.layout.guide-collapsed .guide { display: none; }
+.guide-tab {
+  display: none; position: fixed; right: 0; top: 50%; transform: translateY(-50%); z-index: 20;
+  writing-mode: vertical-rl; padding: 12px 6px; border: 1px solid var(--border); border-right: 0;
+  border-radius: 8px 0 0 8px; background: var(--surface); color: var(--accent); cursor: pointer; font-weight: 600;
+  box-shadow: var(--shadow);
+}
+.layout.guide-collapsed .guide-tab { display: block; }
+.guide-fab { display: none; position: fixed; right: 16px; bottom: max(16px, env(safe-area-inset-bottom)); z-index: 40; box-shadow: 0 6px 18px rgba(0,0,0,.2); }
+@media (max-width: 1000px) {
+  .layout, .layout.guide-collapsed { display: block; }
+  .guide, .guide-tab, .layout.guide-collapsed .guide-tab { display: none; }
+  .guide-fab { display: inline-flex; }
+}
