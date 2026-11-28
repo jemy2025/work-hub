@@ -689,10 +689,22 @@ function deviceLabel() {
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
 const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
-const CLAUDE_INSTRUCTION = `나는 Work Hub 커넥터로 프로젝트와 일정을 관리한다.
-- 프로젝트 작업을 시작하기 전에 반드시 Work Hub의 get_project_briefing으로 해당 프로젝트의 인수인계 카드와 일정을 먼저 읽고, "결정 사항 / 하지 말 것"을 지켜라. 이미 끝난 일을 다시 하지 마라.
-- 작업을 마치거나 중요한 진전이 있으면 update_handoff로 현재 상태와 다음 할 일을 갱신하라.
-- 끝낸 일정은 complete_schedule로 완료 처리하고 무엇을 했는지 기록하라.`;
+const CLAUDE_INSTRUCTION = `[Work Hub 사용 규칙]
+나는 Work Hub 커넥터로 모든 프로젝트와 일정을 관리한다. 이 규칙은 모든 대화와 작업에 적용한다.
+
+1. 작업 시작 전
+- 어떤 프로젝트의 작업인지 확인하고, Work Hub의 get_project_briefing으로 그 프로젝트의 인수인계 카드와 일정을 먼저 읽어라.
+- 인수인계 카드의 "결정 사항 / 하지 말 것"을 반드시 지켜라. 이미 끝난 일은 다시 하지 마라.
+- 어느 프로젝트인지 모르겠으면 list_projects로 목록을 보고 나에게 물어라. 목록에 없는 새 작업이면 create_project로 만들지 먼저 나에게 확인하라.
+
+2. 작업 중
+- 날짜가 정해진 할 일이 생기면 add_schedule로 그 프로젝트에 일정을 등록하라. 날짜와 시간은 한국 시간 기준이다.
+- 중요한 결정을 하면 update_handoff로 "결정 사항 / 하지 말 것"에 추가하라. 이때 기존 내용은 지우지 말고 함께 보내라.
+
+3. 작업을 마칠 때
+- update_handoff로 "현재 상태"와 "다음 할 일"을 갱신하라. 이 대화의 링크를 알고 있으면 "현재 대화 링크"도 갱신하라.
+- 끝낸 일정은 complete_schedule로 완료 처리하고, 무엇을 했는지 기록하라.
+- 무엇을 갱신했는지 나에게 짧게 알려라.`;
 
 async function renderSettings() {
   const main = shell('settings', '<div class="muted">불러오는 중…</div>');
