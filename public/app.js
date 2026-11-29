@@ -57,11 +57,35 @@ function linkHtml(u, text) {
     ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(text ?? u)}</a>`
     : esc(text ?? u);
 }
-function toast(msg) {
+function toast(msg, action) {
   $toast.textContent = msg;
+  $toast.classList.toggle('has-action', !!action);
+  if (action) {
+    const b = document.createElement('button');
+    b.className = 'toast-btn';
+    b.textContent = action.label;
+    b.onclick = async () => {
+      $toast.classList.remove('show');
+      await action.onClick();
+    };
+    $toast.appendChild(b);
+  }
   $toast.classList.add('show');
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => $toast.classList.remove('show'), 2400);
+  toast._t = setTimeout(() => $toast.classList.remove('show'), action ? 8000 : 2400);
+}
+
+async function trashWithUndo(s, after) {
+  await run(() => api('DELETE', `/schedules/${s.id}`));
+  after?.();
+  toast(`"${s.title}" 일정을 휴지통으로 옮겼습니다.`, {
+    label: '되살리기',
+    onClick: async () => {
+      await run(() => api('POST', `/schedules/${s.id}/restore`));
+      toast('되살렸습니다.');
+      after?.();
+    },
+  });
 }
 async function copy(text) {
   try {
@@ -224,6 +248,7 @@ function shell(active, inner, wide = false) {
   const nav = [
     ['grid', '#/', '일정표'],
     ['accounts', '#/accounts', '계정'],
+    ['trash', '#/trash', '휴지통'],
     ['settings', '#/settings', '설정'],
   ];
   $app.innerHTML = `
@@ -243,6 +268,7 @@ function route() {
   let m;
   if ((m = h.match(/^\/project\/(\d+)/))) return run(() => renderProject(Number(m[1])));
   if (h.startsWith('/accounts')) return run(renderAccounts);
+  if (h.startsWith('/trash')) return run(renderTrash);
   if (h.startsWith('/settings')) return run(renderSettings);
   return run(renderGrid);
 }
@@ -306,10 +332,8 @@ function scheduleModal({ schedule, projectId, date, onSaved }) {
       m.querySelector('#additem').onclick = () => itemRow().querySelector('.i-title').focus();
       m.querySelector('#cancel').onclick = closeModal;
       m.querySelector('#del')?.addEventListener('click', async () => {
-        if (!(await confirmModal(`"${s.title}" 일정을 삭제할까요?\n삭제하면 되돌릴 수 없습니다.`))) return;
-        await run(() => api('DELETE', `/schedules/${s.id}`));
-        toast('삭제했습니다.');
-        onSaved?.();
+        closeModal();
+        await trashWithUndo(s, onSaved);
       });
       m.querySelector('#sf').onsubmit = async (e) => {
         e.preventDefault();
@@ -657,6 +681,47 @@ async function renderProject(pid) {
   };
   main.querySelector('#left').onclick = () => move(-1);
   main.querySelector('#right').onclick = () => move(1);
+}
+
+// ---------- trash ----------
+async function renderTrash() {
+  const main = shell('trash', '<div class="muted">불러오는 중…</div>');
+  const list = await api('GET', '/trash');
+  const reload = () => renderTrash();
+  main.innerHTML = `
+    <div class="page-title"><h1>휴지통</h1></div>
+    <p class="muted small" style="margin-top:-8px">지운 일정이 여기 모입니다. <b>되살리기</b>를 누르면 세부 일정까지 그대로 돌아옵니다. 휴지통에 있는 일정은 일정표에 보이지 않고 알림도 가지 않습니다.</p>
+    <section class="card">${
+      list.length
+        ? `<ul class="list">${list
+            .map(
+              (s) => `<li class="item" data-s="${s.id}"><div class="main">
+                <div class="ttl">${esc(s.title)} ${itemProgress(s)}</div>
+                <div class="meta">${esc(s.project_name)} · ${fmtDateLong(s.date)}${s.time ? ' ' + s.time : ''} · 지운 때 ${fmtStamp(s.deleted_at)}</div>
+                ${s.content ? `<div class="desc">${esc(s.content)}</div>` : ''}
+              </div><div class="acts">
+                <button class="btn small primary" data-restore>되살리기</button>
+                <button class="btn small danger" data-purge>영구 삭제</button>
+              </div></li>`
+            )
+            .join('')}</ul>`
+        : '<div class="empty">휴지통이 비어 있습니다.</div>'
+    }</section>`;
+  const byId = Object.fromEntries(list.map((s) => [s.id, s]));
+  main.querySelectorAll('li[data-s]').forEach((li) => {
+    const s = byId[li.dataset.s];
+    li.querySelector('[data-restore]').onclick = async () => {
+      await run(() => api('POST', `/schedules/${s.id}/restore`));
+      toast(`"${s.title}" 일정을 되살렸습니다.`);
+      reload();
+    };
+    li.querySelector('[data-purge]').onclick = async () => {
+      if (!(await confirmModal(`"${s.title}" 일정을 영구 삭제할까요?\n영구 삭제하면 되살릴 수 없습니다.`, '영구 삭제'))) return;
+      await run(() => api('DELETE', `/trash/${s.id}`));
+      toast('영구 삭제했습니다.');
+      reload();
+    };
+  });
 }
 
 // ---------- accounts ----------

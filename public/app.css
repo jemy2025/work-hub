@@ -228,3 +228,9 @@ code.box {
 .sublist .t { color: var(--muted); font-variant-numeric: tabular-nums; }
 .sublist .ttl-done { text-decoration: line-through; color: var(--muted); }
 @media (max-width: 640px) { .item-row .i-time { width: 92px; } }
+
+/* toast with action (되살리기) */
+#toast.has-action { pointer-events: auto; display: flex; align-items: center; gap: 12px; }
+.toast-btn { background: transparent; border: 0; color: #93c5fd; font-weight: 700; cursor: pointer; padding: 4px 6px; white-space: nowrap; }
+.toast-btn:hover { text-decoration: underline; }
+@media (max-width: 640px) { .nav a { font-size: 14px; padding: 6px 2px; } }

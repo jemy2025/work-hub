@@ -1,7 +1,7 @@
 // HTTP handler: JSON API, MCP endpoint, embedded static files.
 import {
   UserError, listProjects, getProject, createProject, updateProject, createSchedule, updateSchedule,
-  listSchedules, getSchedule, sendPushToAll, nowIso, addItems, updateItem,
+  listSchedules, getSchedule, sendPushToAll, nowIso, addItems, updateItem, trashSchedule, restoreSchedule, listTrash,
 } from './shared.js';
 import {
   hashPassword, verifyPassword, getSetting, setSetting, createSession, destroySession, isLoggedIn,
@@ -132,9 +132,18 @@ async function api(req, env, url) {
     }
     if (m === 'PATCH') return json(await updateSchedule(db, sid, await body(req)));
     if (m === 'DELETE') {
-      await db.prepare('DELETE FROM schedules WHERE id = ?').bind(sid).run();
-      return json({ ok: true });
+      await trashSchedule(db, sid); // 휴지통으로 (되살릴 수 있음)
+      return json({ ok: true, trashed: true });
     }
+  }
+  if ((mm = path.match(/^\/schedules\/(\d+)\/restore$/)) && m === 'POST') {
+    return json(await restoreSchedule(db, id(mm[1])));
+  }
+  if (path === '/trash' && m === 'GET') return json(await listTrash(db));
+  if ((mm = path.match(/^\/trash\/(\d+)$/)) && m === 'DELETE') {
+    // 영구 삭제: 휴지통에 있는 것만
+    await db.prepare('DELETE FROM schedules WHERE id = ? AND deleted_at IS NOT NULL').bind(id(mm[1])).run();
+    return json({ ok: true });
   }
 
   // schedule items (세부 일정)

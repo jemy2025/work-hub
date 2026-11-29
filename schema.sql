@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS schedules (
   notified INTEGER NOT NULL DEFAULT 0,
   created_by TEXT NOT NULL DEFAULT 'web',
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+  deleted_at TEXT                -- 휴지통에 들어간 시각 (NULL이면 보통 일정)
 );
 CREATE INDEX IF NOT EXISTS idx_sched_date ON schedules(date);
 CREATE INDEX IF NOT EXISTS idx_sched_project ON schedules(project_id, date);

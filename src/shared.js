@@ -128,9 +128,9 @@ export async function updateProject(db, id, patch, by) {
 
 // ---------- schedules ----------
 
-export async function getSchedule(db, id) {
+export async function getSchedule(db, id, { includeDeleted = false } = {}) {
   const s = await db
-    .prepare('SELECT s.*, p.name AS project_name FROM schedules s JOIN projects p ON p.id = s.project_id WHERE s.id = ?')
+    .prepare(`SELECT s.*, p.name AS project_name FROM schedules s JOIN projects p ON p.id = s.project_id WHERE s.id = ?${includeDeleted ? '' : ' AND s.deleted_at IS NULL'}`)
     .bind(id)
     .first();
   if (s) await attachItems(db, [s]);
@@ -159,7 +159,7 @@ export async function getItem(db, id) {
 }
 
 export async function addItems(db, scheduleId, items) {
-  const s = await db.prepare('SELECT id FROM schedules WHERE id = ?').bind(scheduleId).first();
+  const s = await db.prepare('SELECT id FROM schedules WHERE id = ? AND deleted_at IS NULL').bind(scheduleId).first();
   if (!s) throw new UserError(`일정을 찾을 수 없습니다: id ${scheduleId}`);
   if (!Array.isArray(items) || !items.length) throw new UserError('세부 일정이 비어 있습니다.');
   const max = await db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM schedule_items WHERE schedule_id = ?').bind(scheduleId).first();
@@ -184,7 +184,8 @@ export async function addItems(db, scheduleId, items) {
 
 export async function updateItem(db, id, patch) {
   const it = await getItem(db, id);
-  if (!it) throw new UserError(`세부 일정을 찾을 수 없습니다: id ${id}`);
+  const parent = it && (await db.prepare('SELECT id FROM schedules WHERE id = ? AND deleted_at IS NULL').bind(it.schedule_id).first());
+  if (!it || !parent) throw new UserError(`세부 일정을 찾을 수 없습니다: id ${id}`);
   const next = { ...it };
   if (patch.title !== undefined) {
     next.title = cleanText(patch.title, 500).trim();
@@ -264,16 +265,37 @@ export async function updateSchedule(db, id, patch) {
 }
 
 export async function listSchedules(db, { from, to, project_id, include_done = true } = {}) {
-  const where = [];
+  const where = ['s.deleted_at IS NULL'];
   const vals = [];
   if (from) { where.push('s.date >= ?'); vals.push(normDate(from)); }
   if (to) { where.push('s.date <= ?'); vals.push(normDate(to)); }
   if (project_id) { where.push('s.project_id = ?'); vals.push(project_id); }
   if (!include_done) where.push('s.done = 0');
   const sql = `SELECT s.*, p.name AS project_name FROM schedules s JOIN projects p ON p.id = s.project_id
-    ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+    WHERE ${where.join(' AND ')}
     ORDER BY s.date, (s.time IS NULL), s.time, s.id LIMIT 2000`;
   const { results } = await db.prepare(sql).bind(...vals).all();
+  return attachItems(db, results);
+}
+
+// ---------- 휴지통 (지운 일정 되살리기) ----------
+
+export async function trashSchedule(db, id) {
+  const r = await db.prepare('UPDATE schedules SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL').bind(nowIso(), id).run();
+  if (!r.meta.changes) throw new UserError(`일정을 찾을 수 없습니다: id ${id}`);
+}
+
+export async function restoreSchedule(db, id) {
+  const r = await db.prepare('UPDATE schedules SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL').bind(id).run();
+  if (!r.meta.changes) throw new UserError('휴지통에서 그 일정을 찾을 수 없습니다.');
+  return getSchedule(db, id);
+}
+
+export async function listTrash(db) {
+  const { results } = await db
+    .prepare(`SELECT s.*, p.name AS project_name FROM schedules s JOIN projects p ON p.id = s.project_id
+              WHERE s.deleted_at IS NOT NULL ORDER BY s.deleted_at DESC LIMIT 500`)
+    .all();
   return attachItems(db, results);
 }
 
@@ -325,7 +347,7 @@ export async function runDueNotifications(env) {
   const now = nowIso();
   const { results } = await env.DB.prepare(
     `SELECT s.*, p.name AS project_name FROM schedules s JOIN projects p ON p.id = s.project_id
-     WHERE s.notified = 0 AND s.done = 0 AND s.notify_at <= ? ORDER BY s.notify_at LIMIT 50`
+     WHERE s.notified = 0 AND s.done = 0 AND s.deleted_at IS NULL AND s.notify_at <= ? ORDER BY s.notify_at LIMIT 50`
   )
     .bind(now)
     .all();

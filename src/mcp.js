@@ -203,7 +203,7 @@ async function callTool(db, name, a = {}) {
     case 'list_projects': {
       const projects = await listProjects(db);
       const { results } = await db
-        .prepare('SELECT project_id, COUNT(*) AS n FROM schedules WHERE done = 0 GROUP BY project_id')
+        .prepare('SELECT project_id, COUNT(*) AS n FROM schedules WHERE done = 0 AND deleted_at IS NULL GROUP BY project_id')
         .all();
       const open = Object.fromEntries(results.map((r) => [r.project_id, r.n]));
       return {
