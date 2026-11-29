@@ -401,3 +401,26 @@ div.field { margin-bottom: 14px; }
 .carry { background: var(--accent-soft); border-radius: 12px; padding: 12px; margin: 4px 0 12px; }
 @media (max-width: 640px) { .note-add { flex-direction: column; align-items: stretch; } .seg span { padding: 6px 10px; } }
 [hidden] { display: none !important; }
+
+/* 미니 보기 */
+main.mini { max-width: 560px; padding: 12px 12px 20px; }
+.mini-head { display: flex; align-items: center; gap: 8px; margin: 2px 2px 12px; }
+.mini-date { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+.mini-date span { font-size: 14px; font-weight: 600; color: var(--muted); margin-left: 2px; }
+.mini-proj { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 10px 10px 6px; margin-bottom: 10px; box-shadow: var(--shadow); }
+.mini-proj .ph { padding: 2px 4px 8px; font-size: 14px; }
+.mini-empty { color: var(--faint); font-size: 13px; padding: 2px 6px 8px; }
+.mi { position: relative; display: flex; gap: 10px; align-items: flex-start; padding: 9px 8px 9px 12px; border-radius: 10px; cursor: pointer; }
+.mi::before { content: ""; position: absolute; left: 2px; top: 10px; bottom: 10px; width: 3px; border-radius: 3px; background: var(--pc); opacity: .9; }
+.mi:hover { background: var(--surface-2); }
+.mi + .mi { border-top: 1px solid var(--border); border-radius: 0; }
+.mi-body { min-width: 0; flex: 1; }
+.mi-title { font-size: 14px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.mi-title b { color: var(--accent-ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.mi-meta { display: flex; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
+.mi .pbar { margin-top: 6px; }
+.mi.is-done .mi-title { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--faint); }
+.mi.is-done::before { background: var(--border-strong); }
+.mi-items { margin-left: 0; }
+.mini-foot { text-align: center; font-size: 13px; color: var(--muted); margin-top: 14px; }
+@media (max-width: 560px) { .nav a { padding: 6px 6px; font-size: 13px; } .topbar { gap: 8px; } .brand { font-size: 0; gap: 0; } }

@@ -266,6 +266,7 @@ function renderLogin() {
 function shell(active, inner, wide = false) {
   const nav = [
     ['grid', '#/', '일정표'],
+    ['mini', '#/mini', '미니'],
     ['accounts', '#/accounts', '계정'],
     ['trash', '#/trash', '휴지통'],
     ['settings', '#/settings', '설정'],
@@ -274,10 +275,12 @@ function shell(active, inner, wide = false) {
     <header class="topbar">
       <a class="brand" href="#/"><span class="logo"></span>Work Hub</a>
       <nav class="nav">${nav
-        .map(([k, h, l]) => `<a href="${h}" class="${active === k ? 'active' : ''}">${l}</a>`)
+        .map(([k, h, l]) => `<a href="${h}" data-nav="${k}" class="${active === k ? 'active' : ''}">${l}</a>`)
         .join('')}</nav>
     </header>
     <main class="${wide ? 'wide' : ''}">${inner}</main>`;
+  $app.querySelector('[data-nav=grid]')?.addEventListener('click', () => (state.forceGrid = true));
+  $app.querySelector('[data-nav=mini]')?.addEventListener('click', () => (state.forceGrid = false));
   return $app.querySelector('main');
 }
 
@@ -288,6 +291,8 @@ function route() {
   if ((m = h.match(/^\/project\/(\d+)/))) return run(() => renderProject(Number(m[1])));
   if (h.startsWith('/accounts')) return run(renderAccounts);
   if (h.startsWith('/trash')) return run(renderTrash);
+  if (h.startsWith('/mini')) return run(renderMini);
+  if (h === '/' && window.innerWidth < 560 && !state.forceGrid) return run(renderMini);
   if (h.startsWith('/settings')) return run(renderSettings);
   return run(renderGrid);
 }
@@ -836,6 +841,87 @@ async function renderProject(pid) {
   main.querySelector('#left').onclick = () => move(-1);
   main.querySelector('#right').onclick = () => move(1);
 }
+
+// ---------- mini (좁은 창용: 프로젝트별 오늘 할 일) ----------
+async function renderMini() {
+  const today = todayKst();
+  const prev = $app.querySelector('main.mini');
+  const keepTop = prev ? prev.scrollTop || document.scrollingElement.scrollTop : 0;
+  const main = shell('mini', '<div class="muted">불러오는 중…</div>');
+  main.classList.add('mini');
+  const [projects, todays, overdue] = await Promise.all([
+    loadProjects(),
+    api('GET', `/schedules?from=${today}&to=${today}`),
+    api('GET', `/schedules?to=${addDays(today, -1)}&include_done=0`),
+  ]);
+  state.miniOpenDone ||= new Set();
+  const byP = {};
+  for (const s of todays) (byP[s.project_id] ||= []).push(s);
+  const openTotal = todays.filter((s) => !s.done).length;
+  const miniItem = (s, pi) => `<div class="mi ${s.done ? 'is-done' : s.status === 'doing' ? 'is-doing' : ''}" data-s="${s.id}" style="--pc:${PCOLORS[pi % PCOLORS.length]}">
+      <input type="checkbox" class="cb" ${s.done ? 'checked' : ''} aria-label="완료">
+      <div class="mi-body">
+        <div class="mi-title">${s.time ? `<b>${s.time}</b> ` : ''}${esc(s.title)}</div>
+        ${!s.done && (s.status === 'doing' || (s.items || []).length) ? `<div class="mi-meta">${s.status === 'doing' ? `<span class="tag doing">진행 중 ${s.progress_effective}%</span>` : ''}${itemProgress(s)}</div>${progressBar(s)}` : ''}
+        ${!s.done && (s.items || []).length ? `<ul class="sc-items mi-items">${s.items.map((it) => `<li class="${it.done ? 'done' : ''}"><input type="checkbox" class="cb sm" data-item="${it.id}" ${it.done ? 'checked' : ''} aria-label="세부 일정 완료"><span>${it.time ? `<b>${it.time}</b> ` : ''}${esc(it.title)}</span></li>`).join('')}</ul>` : ''}
+      </div>
+    </div>`;
+  main.innerHTML = `
+    <div class="mini-head">
+      <div><div class="mini-date">${fmtMD(today)} <span>${DOW[dow(today)]}요일</span></div>
+      <div class="meta">오늘 남은 일 ${openTotal}개</div></div>
+      <span class="spacer"></span>
+      ${overdue.length ? `<button class="pill warn" id="miniOver"><span class="pill-n">${overdue.length}</span>밀린 일</button>` : ''}
+      <button class="btn icon" id="miniAdd" title="오늘 일정 추가" aria-label="오늘 일정 추가">+</button>
+    </div>
+    ${projects.map((p, pi) => {
+      const list = byP[p.id] || [];
+      const open = list.filter((s) => !s.done);
+      const done = list.filter((s) => s.done);
+      const exp = state.miniOpenDone.has(p.id);
+      return `<section class="mini-proj">
+        <a class="ph" href="#/project/${p.id}"><span class="dot" style="background:${PCOLORS[pi % PCOLORS.length]}"></span><span class="pn">${esc(p.name)}</span><span class="pc">${open.length}</span></a>
+        ${open.map((s) => miniItem(s, pi)).join('') || (done.length ? '' : '<div class="mini-empty">오늘 일정 없음</div>')}
+        ${done.length ? `<button class="done-toggle" data-p="${p.id}">${exp ? '▾' : '▸'} 완료 ${done.length}개</button>${exp ? done.map((s) => miniItem(s, pi)).join('') : ''}` : ''}
+      </section>`;
+    }).join('') || '<div class="card">아직 프로젝트가 없습니다.</div>'}
+    <div class="mini-foot"><a href="#/" id="fullGrid">전체 일정표 보기</a> · <span class="meta">1분마다 자동 새로고침</span></div>`;
+  window.scrollTo(0, keepTop);
+  const all = Object.fromEntries([...todays, ...overdue].map((s) => [s.id, s]));
+  main.querySelector('#miniOver')?.addEventListener('click', () => listModal('밀린 일 (지난 날짜, 미완료)', overdue, renderMini));
+  main.querySelector('#miniAdd').onclick = () => scheduleModal({ date: today, onSaved: renderMini });
+  main.querySelector('#fullGrid').onclick = () => { state.forceGrid = true; };
+  main.addEventListener('click', async (e) => {
+    const t = e.target.closest('.done-toggle');
+    if (t) {
+      const id = Number(t.dataset.p);
+      state.miniOpenDone.has(id) ? state.miniOpenDone.delete(id) : state.miniOpenDone.add(id);
+      return renderMini();
+    }
+    const itemCb = e.target.closest('input[data-item]');
+    if (itemCb) {
+      await run(() => api('PATCH', `/items/${itemCb.dataset.item}`, { done: itemCb.checked }));
+      return renderMini();
+    }
+    const row = e.target.closest('.mi');
+    if (!row) return;
+    const s = all[row.dataset.s];
+    if (e.target.matches('input.cb')) {
+      await run(() => api('PATCH', `/schedules/${s.id}`, { done: e.target.checked }));
+      toast(e.target.checked ? '완료 처리했습니다.' : '완료를 취소했습니다.');
+      return renderMini();
+    }
+    if (e.target.closest('.mi-items')) return;
+    scheduleModal({ schedule: s, onSaved: renderMini });
+  });
+}
+
+// 미니 보기는 하루 종일 켜 두므로 1분마다, 그리고 창으로 돌아올 때 새로고침한다.
+function miniActive() {
+  return !!$app.querySelector('main.mini') && !$modal.innerHTML;
+}
+setInterval(() => { if (miniActive() && document.visibilityState === 'visible') renderMini().catch(() => {}); }, 60000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && miniActive()) renderMini().catch(() => {}); });
 
 // ---------- trash ----------
 async function renderTrash() {
