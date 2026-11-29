@@ -11,6 +11,7 @@ const REMIND = [
 ];
 const REMIND_LABEL = Object.fromEntries(REMIND);
 const DOW = ['일', '월', '화', '수', '목', '금', '토'];
+const PCOLORS = ['#3b5bdb', '#0ca678', '#f08c00', '#ae3ec9', '#e03131', '#1098ad'];
 const BY_LABEL = { web: '직접', claude: 'Claude' };
 
 // ---------- utils ----------
@@ -253,7 +254,7 @@ function shell(active, inner, wide = false) {
   ];
   $app.innerHTML = `
     <header class="topbar">
-      <div class="brand">Work Hub</div>
+      <a class="brand" href="#/"><span class="logo"></span>Work Hub</a>
       <nav class="nav">${nav
         .map(([k, h, l]) => `<a href="${h}" class="${active === k ? 'active' : ''}">${l}</a>`)
         .join('')}</nav>
@@ -402,33 +403,81 @@ function projectNameModal({ project, onSaved }) {
 }
 
 // ---------- grid ----------
+function listModal(title, list, onSaved) {
+  openModal(
+    `<h3>${esc(title)}</h3>
+     ${list.length ? `<ul class="list">${list.map((s) => `<li class="item pick" data-s="${s.id}"><div class="main">
+        <div class="ttl">${esc(s.title)} ${itemProgress(s)}</div>
+        <div class="meta">${esc(s.project_name)} · ${fmtDateLong(s.date)}${s.time ? ' ' + s.time : ''}</div></div></li>`).join('')}</ul>`
+       : '<div class="empty">없습니다.</div>'}
+     <div class="foot"><span class="spacer"></span><button class="btn" id="close">닫기</button></div>`,
+    (m) => {
+      m.querySelector('#close').onclick = closeModal;
+      const byId = Object.fromEntries(list.map((s) => [s.id, s]));
+      m.querySelectorAll('li[data-s]').forEach((li) => (li.onclick = () => scheduleModal({ schedule: byId[li.dataset.s], onSaved })));
+    }
+  );
+}
+
+function scheduleCard(s, today) {
+  const overdue = !s.done && s.date < today;
+  const items = s.items || [];
+  const shown = s.done ? [] : items.slice(0, 5);
+  return `<div class="sc ${s.done ? 'is-done' : overdue ? 'is-overdue' : 'is-open'}" data-s="${s.id}" title="${esc(s.content)}">
+    <div class="sc-top">
+      <input type="checkbox" class="cb" ${s.done ? 'checked' : ''} aria-label="완료">
+      <div class="sc-body">
+        <div class="sc-title">${esc(s.title)}</div>
+        <div class="sc-meta">${s.time ? `<span class="sc-time">${s.time}</span>` : ''}${overdue ? '<span class="tag warn">밀림</span>' : ''}${itemProgress(s)}${s.created_by === 'claude' ? '<span class="tag">Claude</span>' : ''}</div>
+      </div>
+    </div>
+    ${shown.length ? `<ul class="sc-items">${shown.map((it) => `<li class="${it.done ? 'done' : ''}"><input type="checkbox" class="cb sm" data-item="${it.id}" ${it.done ? 'checked' : ''} aria-label="세부 일정 완료"><span>${it.time ? `<b>${it.time}</b> ` : ''}${esc(it.title)}</span></li>`).join('')}${items.length > shown.length ? `<li class="more">외 ${items.length - shown.length}개</li>` : ''}</ul>` : ''}
+  </div>`;
+}
+
 async function renderGrid() {
+  const prevWrap = $app.querySelector('.grid-wrap');
+  const keep = prevWrap && !state.freshGrid ? { top: prevWrap.scrollTop, left: prevWrap.scrollLeft } : null;
+  state.freshGrid = false;
   const start = state.gridStart;
   const end = addDays(start, state.gridDays - 1);
+  const today = todayKst();
   const main = shell(
     'grid',
-    `<div class="toolbar">
-      <button class="btn small" id="prev" aria-label="이전 주">◀</button>
-      <button class="btn small" id="today">오늘</button>
-      <button class="btn small" id="next" aria-label="다음 주">▶</button>
-      <span class="title">${fmtMD(start)} ~ ${fmtMD(end)}</span>
-      <span class="spacer"></span>
-      <button class="btn small" id="newp">+ 프로젝트</button>
-      <button class="btn small primary" id="news">+ 일정</button>
+    `<div class="board-head">
+      <div class="range">
+        <button class="btn icon" id="prev" aria-label="이전 주">‹</button>
+        <button class="btn" id="today">오늘</button>
+        <button class="btn icon" id="next" aria-label="다음 주">›</button>
+        <h1 class="range-title">${fmtMD(start)} – ${fmtMD(end)}</h1>
+      </div>
+      <div class="summary" id="summary"></div>
+      <div class="actions">
+        <button class="btn" id="newp">+ 프로젝트</button>
+        <button class="btn primary" id="news">+ 일정</button>
+      </div>
     </div>
     <div id="gridbox"><div class="muted">불러오는 중…</div></div>`,
     true
   );
-  main.querySelector('#prev').onclick = () => { state.gridStart = addDays(state.gridStart, -7); renderGrid(); };
-  main.querySelector('#next').onclick = () => { state.gridStart = addDays(state.gridStart, 7); renderGrid(); };
-  main.querySelector('#today').onclick = () => { state.gridStart = mondayOf(todayKst()); renderGrid(); };
+  main.querySelector('#prev').onclick = () => { state.freshGrid = true; state.gridStart = addDays(state.gridStart, -7); renderGrid(); };
+  main.querySelector('#next').onclick = () => { state.freshGrid = true; state.gridStart = addDays(state.gridStart, 7); renderGrid(); };
+  main.querySelector('#today').onclick = () => { state.freshGrid = true; state.gridStart = mondayOf(todayKst()); renderGrid(); };
   main.querySelector('#newp').onclick = () => projectNameModal({ onSaved: () => renderGrid() });
   main.querySelector('#news').onclick = () => scheduleModal({ onSaved: renderGrid });
 
-  const [projects, schedules] = await Promise.all([
+  const [projects, schedules, overdueAll, todayOpen] = await Promise.all([
     loadProjects(),
     api('GET', `/schedules?from=${start}&to=${end}`),
+    api('GET', `/schedules?to=${addDays(today, -1)}&include_done=0`),
+    api('GET', `/schedules?from=${today}&to=${today}&include_done=0`),
   ]);
+  const sum = main.querySelector('#summary');
+  sum.innerHTML = `<button class="pill" id="sumToday"><span class="pill-n">${todayOpen.length}</span>오늘 할 일</button>
+    <button class="pill ${overdueAll.length ? 'warn' : ''}" id="sumOver"><span class="pill-n">${overdueAll.length}</span>밀린 일</button>`;
+  sum.querySelector('#sumToday').onclick = () => listModal('오늘 할 일', todayOpen, renderGrid);
+  sum.querySelector('#sumOver').onclick = () => listModal('밀린 일 (지난 날짜, 미완료)', overdueAll, renderGrid);
+
   const box = main.querySelector('#gridbox');
   if (!projects.length) {
     box.innerHTML = `<div class="card empty-grid"><p>아직 프로젝트가 없습니다.</p><button class="btn primary" id="first">첫 프로젝트 만들기</button></div>`;
@@ -437,65 +486,78 @@ async function renderGrid() {
   }
   const byKey = {};
   for (const s of schedules) (byKey[`${s.project_id}|${s.date}`] ||= []).push(s);
-  const today = todayKst();
+  const openCount = {};
+  for (const s of schedules) if (!s.done) openCount[s.project_id] = (openCount[s.project_id] || 0) + 1;
   const days = Array.from({ length: state.gridDays }, (_, i) => addDays(start, i));
+  state.openDone ||= new Set();
 
   box.innerHTML = `<div class="grid-wrap"><table class="grid">
-    <thead><tr><th class="corner">날짜</th>${projects
-      .map(
-        (p) =>
-          `<th><a href="#/project/${p.id}" title="${esc(p.name)}">${esc(p.name)}</a>${
-            p.handoff_updated_at ? `<div class="sub">카드 갱신 ${fmtStamp(p.handoff_updated_at).slice(5)}</div>` : '<div class="sub">&nbsp;</div>'
-          }</th>`
-      )
+    <thead><tr><th class="corner"></th>${projects
+      .map((p, i) => `<th><a class="ph" href="#/project/${p.id}" title="${esc(p.name)}"><span class="dot c${i % 6}"></span><span class="pn">${esc(p.name)}</span><span class="pc">${openCount[p.id] || 0}</span></a></th>`)
       .join('')}</tr></thead>
     <tbody>${days
       .map((d) => {
         const w = dow(d);
-        const cls = [w === 0 ? 'sun weekend' : '', w === 6 ? 'sat weekend' : '', d === today ? 'today' : ''].join(' ');
-        return `<tr class="${cls}"><th><span class="d">${fmtMD(d)}</span><span class="dow">${DOW[w]}</span></th>${projects
-          .map((p) => {
+        const [, mo, da] = d.split('-');
+        const cls = [w === 0 ? 'sun' : '', w === 6 ? 'sat' : '', w === 0 || w === 6 ? 'weekend' : '', d === today ? 'today' : '', d < today ? 'past' : ''].join(' ');
+        return `<tr class="${cls}"><th class="dcell"><div class="dnum">${Number(da)}</div><div class="dsub">${Number(mo)}월 · ${DOW[w]}</div>${d === today ? '<div class="today-badge">오늘</div>' : ''}</th>${projects
+          .map((p, pi) => {
             const list = byKey[`${p.id}|${d}`] || [];
-            return `<td class="cell" data-p="${p.id}" data-d="${d}">${list
-              .map((s) => {
-                const overdue = !s.done && d < today;
-                return `<div class="chip ${s.done ? 'done' : ''} ${overdue ? 'overdue' : ''}" data-s="${s.id}" title="${esc(s.content)}">
-                  <input type="checkbox" ${s.done ? 'checked' : ''} aria-label="완료">
-                  ${s.time ? `<span class="t">${s.time}</span>` : ''}<span class="ttl">${esc(s.title)}</span>
-                  ${itemProgress(s)}${s.created_by === 'claude' ? '<span class="by">C</span>' : ''}
-                </div>`;
-              })
-              .join('')}<div class="add-hint">+ 추가</div></td>`;
+            const open = list.filter((s) => !s.done);
+            const done = list.filter((s) => s.done);
+            const key = `${p.id}|${d}`;
+            const expanded = state.openDone.has(key);
+            return `<td class="cell" data-p="${p.id}" data-d="${d}" style="--pc:${PCOLORS[pi % PCOLORS.length]}">${open.map((s) => scheduleCard(s, today)).join('')}${
+              done.length
+                ? `<button class="done-toggle" data-key="${key}">${expanded ? '▾' : '▸'} 완료 ${done.length}개</button>${expanded ? `<div class="done-list">${done.map((s) => scheduleCard(s, today)).join('')}</div>` : ''}`
+                : ''
+            }<div class="add-hint">+ 일정 추가</div></td>`;
           })
           .join('')}</tr>`;
       })
-      .join('')}</tbody></table></div>
-    <p class="meta" style="margin-top:8px">빈 칸을 누르면 그 프로젝트·날짜로 일정을 등록합니다. 체크박스로 바로 완료 처리할 수 있습니다. <span class="by" style="border:1px solid var(--border);border-radius:4px;padding:0 3px">C</span> 표시는 Claude가 등록한 일정입니다.</p>`;
+      .join('')}</tbody></table></div>`;
 
   const sMap = Object.fromEntries(schedules.map((s) => [s.id, s]));
   const table = box.querySelector('table');
   table.addEventListener('click', async (e) => {
-    const chip = e.target.closest('.chip');
-    if (chip) {
-      const s = sMap[chip.dataset.s];
-      if (e.target.matches('input[type=checkbox]')) {
+    const toggle = e.target.closest('.done-toggle');
+    if (toggle) {
+      const k = toggle.dataset.key;
+      state.openDone.has(k) ? state.openDone.delete(k) : state.openDone.add(k);
+      renderGrid();
+      return;
+    }
+    const itemCb = e.target.closest('input[data-item]');
+    if (itemCb) {
+      e.stopPropagation();
+      await run(() => api('PATCH', `/items/${itemCb.dataset.item}`, { done: itemCb.checked }));
+      renderGrid();
+      return;
+    }
+    const card = e.target.closest('.sc');
+    if (card) {
+      const s = sMap[card.dataset.s];
+      if (e.target.matches('input.cb')) {
         e.stopPropagation();
         await run(() => api('PATCH', `/schedules/${s.id}`, { done: e.target.checked }));
         toast(e.target.checked ? '완료 처리했습니다.' : '미완료로 바꿨습니다.');
         renderGrid();
         return;
       }
+      if (e.target.closest('.sc-items')) return;
       scheduleModal({ schedule: s, onSaved: renderGrid });
       return;
     }
     const cell = e.target.closest('td.cell');
     if (cell) scheduleModal({ projectId: Number(cell.dataset.p), date: cell.dataset.d, onSaved: renderGrid });
   });
-  // keep today visible
-  const todayRow = table.querySelector('tr.today');
-  if (todayRow) {
-    const wrap = box.querySelector('.grid-wrap');
-    wrap.scrollTop = Math.max(0, todayRow.offsetTop - 60);
+  const wrap = box.querySelector('.grid-wrap');
+  if (keep) {
+    wrap.scrollTop = keep.top;
+    wrap.scrollLeft = keep.left;
+  } else {
+    const todayRow = table.querySelector('tr.today');
+    if (todayRow) wrap.scrollTop = Math.max(0, todayRow.offsetTop - table.tHead.offsetHeight);
   }
 }
 
