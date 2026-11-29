@@ -441,3 +441,5 @@ html.pip-collapsed .pip-sum { font-size: 13px; }
 html.pip-collapsed #pipToggle { min-height: 24px; padding: 0 8px; font-size: 12px; box-shadow: none; }
 html.pip-collapsed body { margin: 0; }
 html.pip-collapsed main.mini { padding: 0 12px; }
+/* 크롬 최소 높이 때문에 남는 아래 공간까지 줄이 채우고, 가운데 정렬 */
+html.pip-collapsed .pip-bar { min-height: 100vh; box-sizing: border-box; padding-top: 0; padding-bottom: 0; }
