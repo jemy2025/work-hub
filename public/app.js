@@ -907,7 +907,9 @@ function bindMini(root, data, rerender) {
   root.querySelector('#miniAdd').onclick = () => scheduleModal({ date: today, onSaved: rerender });
   root.querySelector('#fullGrid')?.addEventListener('click', () => { state.forceGrid = true; });
   root.querySelector('#pinTop')?.addEventListener('click', openPinnedWindow);
-  root.querySelector('#pipToggle')?.addEventListener('click', () => setPipCollapsed(!pipCollapsed()));
+  root.querySelector('#pipToggle')?.addEventListener('click', (e) => { e.stopPropagation(); setPipCollapsed(!pipCollapsed()); });
+  // 접혀 있을 때는 줄 아무 곳이나 눌러도 펼친다.
+  root.querySelector('.pip-bar')?.addEventListener('click', () => { if (pipCollapsed()) setPipCollapsed(false); });
   root.addEventListener('click', async (e) => {
     const t = e.target.closest('.done-toggle');
     if (t) {
@@ -945,7 +947,7 @@ async function renderMini() {
 
 // ---------- 항상 위 작은 창 (Document Picture-in-Picture) ----------
 // 작은 창 안에 미니 보기를 직접 그린다. 모달·알림도 그 창 안에 띄운다.
-const PIP_COLLAPSED_H = 96;
+const PIP_COLLAPSED_H = 64;
 let pip = null; // { win, ui, root }
 
 function pipCollapsed() {
@@ -989,7 +991,8 @@ async function openPinnedWindow() {
   if (!('documentPictureInPicture' in window)) return toast('이 브라우저는 항상 위 창을 지원하지 않습니다. 크롬 최신 버전을 쓰세요.');
   if (pip) return toast('항상 위 창이 이미 열려 있습니다.');
   try {
-    const win = await window.documentPictureInPicture.requestWindow({ width: 380, height: pipCollapsed() ? PIP_COLLAPSED_H : 600 });
+    // disallowReturnToOpener: 크롬 제목줄의 '원래 창으로 돌아가기' 버튼을 숨긴다.
+    const win = await window.documentPictureInPicture.requestWindow({ width: 380, height: pipCollapsed() ? PIP_COLLAPSED_H : 600, disallowReturnToOpener: true });
     const d = win.document;
     d.title = 'Work Hub';
     d.documentElement.lang = 'ko';

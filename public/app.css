@@ -435,3 +435,9 @@ html.pip-collapsed main.mini > :not(.pip-bar) { display: none; }
 html.pip-collapsed body { overflow: hidden; }
 html.pip-collapsed .pip-bar { margin-bottom: 0; border-bottom: 0; }
 html.pip .mini-foot a { display: none; }
+/* 접힌 항상 위 창: 최대한 얇게 */
+html.pip-collapsed .pip-bar { padding: 3px 10px; cursor: pointer; min-height: 30px; }
+html.pip-collapsed .pip-sum { font-size: 13px; }
+html.pip-collapsed #pipToggle { min-height: 24px; padding: 0 8px; font-size: 12px; box-shadow: none; }
+html.pip-collapsed body { margin: 0; }
+html.pip-collapsed main.mini { padding: 0 12px; }
