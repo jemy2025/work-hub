@@ -3,7 +3,7 @@
 // add/list/update/complete schedules. Not allowed: delete, accounts.
 import {
   UserError, listProjects, createProject, updateProject, createSchedule, updateSchedule,
-  listSchedules, getSchedule, todayKst, nowKstTime, REMIND_LABELS, addItems, updateItem,
+  listSchedules, getSchedule, todayKst, nowKstTime, REMIND_LABELS, addItems, updateItem, trashSchedule,
 } from './shared.js';
 
 const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -14,7 +14,7 @@ const INSTRUCTIONS = `이 서버는 사용자의 개인 일정·프로젝트 관
 - 작업을 마치거나 중요한 진전이 있으면 update_handoff로 현재 상태와 다음 할 일을 갱신하세요. 지금 대화 링크를 알고 있다면 current_chat_link도 갱신하세요.
 - 끝낸 일정은 complete_schedule로 완료 처리하고 무엇을 했는지 done_note에 기록하세요.
 - 날짜와 시간은 모두 한국 시간(KST) 기준입니다. 날짜는 YYYY-MM-DD, 시간은 HH:MM(24시간제)입니다.
-- 일정 삭제와 계정 정보는 이 서버로 다룰 수 없습니다.`;
+- 일정은 delete_schedule로 휴지통에 보낼 수 있습니다. 사용자는 사이트의 휴지통에서 되살릴 수 있습니다. 영구 삭제와 계정 정보는 이 서버로 다룰 수 없습니다.`;
 
 const projectArg = {
   type: 'string',
@@ -136,6 +136,17 @@ const TOOLS = [
       },
       required: ['schedule_id', 'done_note'],
     },
+  },
+  {
+    name: 'delete_schedule',
+    description:
+      '일정을 휴지통으로 보냅니다(세부 일정 포함). 휴지통에 간 일정은 일정표에 보이지 않고 알림도 가지 않으며, 사용자가 Work Hub 사이트의 휴지통에서 되살릴 수 있습니다. 영구 삭제는 할 수 없습니다.',
+    inputSchema: {
+      type: 'object',
+      properties: { schedule_id: { type: 'integer', description: '휴지통으로 보낼 일정 id' } },
+      required: ['schedule_id'],
+    },
+    annotations: { destructiveHint: true, idempotentHint: false },
   },
   {
     name: 'add_schedule_items',
@@ -299,6 +310,16 @@ async function callTool(db, name, a = {}) {
       if (!Number.isInteger(a.schedule_id)) throw new UserError('schedule_id(정수)가 필요합니다.');
       const s = await updateSchedule(db, a.schedule_id, { done: true, done_note: a.done_note ?? '' });
       return { completed: fmtSchedule(s) };
+    }
+    case 'delete_schedule': {
+      if (!Number.isInteger(a.schedule_id)) throw new UserError('schedule_id(정수)가 필요합니다.');
+      const before = await getSchedule(db, a.schedule_id);
+      if (!before) throw new UserError(`일정을 찾을 수 없습니다: id ${a.schedule_id}`);
+      await trashSchedule(db, a.schedule_id);
+      return {
+        trashed: fmtSchedule(before),
+        note: '휴지통으로 보냈습니다. Work Hub 사이트의 휴지통에서 되살릴 수 있습니다.',
+      };
     }
     case 'add_schedule_items': {
       if (!Number.isInteger(a.schedule_id)) throw new UserError('schedule_id(정수)가 필요합니다.');

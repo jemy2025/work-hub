@@ -962,7 +962,7 @@ async function renderSettings() {
       <div>
         <section class="card">
           <h2>Claude 연결 (커넥터)</h2>
-          <p class="small">아래 주소를 Claude에 커스텀 커넥터로 등록하면, 다른 Claude 대화에서 일정 등록·조회·수정·완료 처리, 프로젝트 생성, 인수인계 카드 읽기와 갱신을 할 수 있습니다. 일정 삭제와 계정 정보는 다룰 수 없습니다.</p>
+          <p class="small">아래 주소를 Claude에 커스텀 커넥터로 등록하면, 다른 Claude 대화에서 일정 등록·조회·수정·완료 처리, 프로젝트 생성, 인수인계 카드 읽기와 갱신, 일정을 휴지통으로 보내기를 할 수 있습니다. 영구 삭제와 계정 정보는 다룰 수 없습니다.</p>
           <p class="small"><b>이 주소는 비밀번호와 같습니다.</b> 다른 사람에게 보여 주지 마세요.</p>
           <code class="box" id="mcpurl">${esc(mcp.url)}</code>
           <div class="toolbar" style="margin-top:8px"><button class="btn small" id="copymcp">주소 복사</button><button class="btn small danger" id="rot">주소 새로 만들기</button></div>
