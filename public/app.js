@@ -876,8 +876,8 @@ function miniHtml({ today, projects, todays, overdue }, { pip = false } = {}) {
   const openTotal = todays.filter((s) => !s.done).length;
   return `
     ${pip ? `<div class="pip-bar">
-      <span class="pip-sum"><b>${fmtMD(today)}</b> 남은 일 <b>${openTotal}</b>${overdue.length ? ` · <span class="warn-t">밀린 일 ${overdue.length}</span>` : ''}</span>
-      <button class="btn small" id="pipToggle">${pipCollapsed() ? '펼치기 ▾' : '접기 ▴'}</button></div>` : ''}
+      <span class="pip-sum"><b>${fmtMD(today)}</b> · 남은 <b>${openTotal}</b>${overdue.length ? ` · <span class="warn-t">밀림 ${overdue.length}</span>` : ''}</span>
+      <button class="btn small" id="pipToggle" title="${pipCollapsed() ? '펼치기' : '접기'}">${pipCollapsed() ? '▾' : '접기 ▴'}</button></div>` : ''}
     <div class="mini-head">
       <div><div class="mini-date">${fmtMD(today)} <span>${DOW[dow(today)]}요일</span></div>
       <div class="meta">오늘 남은 일 ${openTotal}개</div></div>
@@ -948,28 +948,48 @@ async function renderMini() {
 // ---------- 항상 위 작은 창 (Document Picture-in-Picture) ----------
 // 작은 창 안에 미니 보기를 직접 그린다. 모달·알림도 그 창 안에 띄운다.
 const PIP_COLLAPSED_H = 64;
+const PIP_COLLAPSED_W = 220;
 let pip = null; // { win, ui, root }
 
 function pipCollapsed() {
   try { return localStorage.getItem('wh_pip_collapsed') === '1'; } catch { return false; }
+}
+function pipSaved(key, fallback) {
+  try { return Number(localStorage.getItem(key)) || fallback; } catch { return fallback; }
+}
+function pipSave(key, v) {
+  try { localStorage.setItem(key, String(Math.round(v))); } catch {}
+}
+// 창 크기를 바꾸되, 사용자가 놓아둔 쪽 모서리(가까운 화면 가장자리)는 그대로 둔다.
+function pipResizeKeepingCorner(win, w, h) {
+  const x = win.screenX, y = win.screenY, ow = win.outerWidth, oh = win.outerHeight;
+  const sl = screen.availLeft ?? 0, st = screen.availTop ?? 0;
+  const right = x + ow / 2 > sl + screen.availWidth / 2;
+  const bottom = y + oh / 2 > st + screen.availHeight / 2;
+  try { win.resizeTo(w, h); } catch {}
+  // 크롬이 실제로 맞춘 크기 기준으로 다시 계산
+  const nw = win.outerWidth, nh = win.outerHeight;
+  const nx = right ? x + ow - nw : x;
+  const ny = bottom ? y + oh - nh : y;
+  if (nx !== win.screenX || ny !== win.screenY) {
+    try { win.moveTo(nx, ny); } catch {}
+  }
 }
 function setPipCollapsed(v) {
   try { localStorage.setItem('wh_pip_collapsed', v ? '1' : '0'); } catch {}
   if (!pip) return;
   pip.win.document.documentElement.classList.toggle('pip-collapsed', v);
   const btn = pip.win.document.getElementById('pipToggle');
-  if (btn) btn.textContent = v ? '펼치기 ▾' : '접기 ▴';
-  // 크롬이 창 크기 바꾸기를 허용하지 않으면 내용만 접힌다.
-  try {
-    if (v) {
-      try { localStorage.setItem('wh_pip_h', String(pip.win.outerHeight)); } catch {}
-      pip.win.resizeTo(pip.win.outerWidth, PIP_COLLAPSED_H);
-    } else {
-      let h = 600;
-      try { h = Number(localStorage.getItem('wh_pip_h')) || 600; } catch {}
-      pip.win.resizeTo(pip.win.outerWidth, Math.max(h, 320));
-    }
-  } catch {}
+  if (btn) { btn.textContent = v ? '▾' : '접기 ▴'; btn.title = v ? '펼치기' : '접기'; }
+  pip.resizing = true;
+  if (v) {
+    pipSave('wh_pip_w', pip.win.outerWidth);
+    pipSave('wh_pip_h', pip.win.outerHeight);
+    pipResizeKeepingCorner(pip.win, PIP_COLLAPSED_W, PIP_COLLAPSED_H);
+  } else {
+    pipResizeKeepingCorner(pip.win, Math.max(pipSaved('wh_pip_w', 380), 300), Math.max(pipSaved('wh_pip_h', 600), 320));
+  }
+  setTimeout(() => (pip && (pip.resizing = false)), 400);
 }
 
 async function renderPip() {
@@ -992,7 +1012,12 @@ async function openPinnedWindow() {
   if (pip) return toast('항상 위 창이 이미 열려 있습니다.');
   try {
     // disallowReturnToOpener: 크롬 제목줄의 '원래 창으로 돌아가기' 버튼을 숨긴다.
-    const win = await window.documentPictureInPicture.requestWindow({ width: 380, height: pipCollapsed() ? PIP_COLLAPSED_H : 600, disallowReturnToOpener: true });
+    const collapsed = pipCollapsed();
+    const win = await window.documentPictureInPicture.requestWindow({
+      width: collapsed ? PIP_COLLAPSED_W : Math.max(pipSaved('wh_pip_w', 380), 300),
+      height: collapsed ? PIP_COLLAPSED_H : Math.max(pipSaved('wh_pip_h', 600), 320),
+      disallowReturnToOpener: true,
+    });
     const d = win.document;
     d.title = 'Work Hub';
     d.documentElement.lang = 'ko';
@@ -1014,6 +1039,11 @@ async function openPinnedWindow() {
       if (e.key === 'Escape' && ui.modal.innerHTML) ui.modal.innerHTML = '';
     }, true);
     win.addEventListener('pagehide', () => { pip = null; useUi(MAIN_UI); });
+    win.addEventListener('resize', () => {
+      if (!pip || pip.resizing || pipCollapsed()) return;
+      pipSave('wh_pip_w', win.outerWidth);
+      pipSave('wh_pip_h', win.outerHeight);
+    });
     await renderPip();
     toast('항상 위 창을 열었습니다. 이 창은 최소화해 두셔도 됩니다. 이 창을 닫으면 항상 위 창도 닫힙니다.');
   } catch (e) {

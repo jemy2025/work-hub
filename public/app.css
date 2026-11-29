@@ -443,3 +443,5 @@ html.pip-collapsed body { margin: 0; }
 html.pip-collapsed main.mini { padding: 0 12px; }
 /* 크롬 최소 높이 때문에 남는 아래 공간까지 줄이 채우고, 가운데 정렬 */
 html.pip-collapsed .pip-bar { min-height: 100vh; box-sizing: border-box; padding-top: 0; padding-bottom: 0; }
+html.pip-collapsed .pip-bar { padding-left: 8px; padding-right: 6px; gap: 6px; }
+html.pip-collapsed #pipToggle { min-width: 28px; padding: 0 6px; }
