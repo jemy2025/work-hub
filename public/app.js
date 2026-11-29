@@ -689,11 +689,20 @@ function deviceLabel() {
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
 const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
-const CLAUDE_INSTRUCTION = `[Work Hub 사용 규칙]
-나는 Work Hub 커넥터로 모든 프로젝트와 일정을 관리한다. 이 규칙은 모든 대화와 작업에 적용한다.
+const CLAUDE_GUIDE_TEMPLATE = `[Work Hub 가이드]
+너는 지금부터 Work Hub로 내 프로젝트와 일정을 관리한다.
 
+■ 연결
+- Work Hub 주소: {{WORK_HUB_URL}}
+- 이 대화에 Work Hub 도구(list_projects, get_project_briefing 등)가 없으면:
+  · Claude Code라면 터미널에서 실행하라:
+    claude mcp add --transport http --scope user work-hub {{WORK_HUB_URL}}
+    실행 후 다시 시작이 필요하면 나에게 알려라.
+  · Claude 채팅이라면 직접 연결할 수 없으니, 나에게 "claude.ai 설정 → 커넥터 → 커스텀 커넥터 추가에 위 주소를 넣어 달라"고 알려라.
+- 이 주소는 비밀번호와 같다. 다른 곳에 적거나 공개하지 마라.
+
+■ 규칙
 1. 작업 시작 전
-- Work Hub 도구가 이 대화에 연결되어 있지 않으면, 작업 전에 먼저 나에게 알려라.
 - 어떤 프로젝트의 작업인지 확인하고, get_project_briefing으로 그 프로젝트의 인수인계 카드와 일정을 먼저 읽어라.
 - 인수인계 카드의 "결정 사항 / 하지 말 것"을 반드시 지켜라. 이미 끝난 일은 다시 하지 마라.
 - 어느 프로젝트인지 모르겠으면 list_projects로 목록을 보고 나에게 물어라. 목록에 없는 새 작업이면 create_project로 만들지 먼저 나에게 확인하라.
@@ -710,6 +719,7 @@ const CLAUDE_INSTRUCTION = `[Work Hub 사용 규칙]
 
 4. 덮어쓰기 막기
 - update_handoff 바로 전에 get_project_briefing으로 카드를 다시 읽고, 기존 내용에 새 내용을 합쳐서 보내라. 다른 대화가 쓴 내용을 지우지 마라.`;
+const buildGuide = (url) => CLAUDE_GUIDE_TEMPLATE.split('{{WORK_HUB_URL}}').join(url);
 
 async function renderSettings() {
   const main = shell('settings', '<div class="muted">불러오는 중…</div>');
@@ -786,16 +796,16 @@ async function renderSettings() {
           </details>
         </section>
         <section class="card">
-          <h2>Claude 사용자 지침에 넣을 문구</h2>
-          <p class="small">claude.ai <b>설정 → 일반 → 개인 맞춤 설정</b>(사용자 지침)에 아래 문구를 넣어 두면, 매번 말하지 않아도 새 대화가 인수인계 카드를 먼저 읽습니다.</p>
-          <code class="box">${esc(CLAUDE_INSTRUCTION)}</code>
-          <div class="toolbar" style="margin-top:8px"><button class="btn small" id="copyins">문구 복사</button></div>
+          <h2>Work Hub 가이드 (연결 + 규칙)</h2>
+          <p class="small">아래 가이드를 Claude 대화에 붙여 넣으면, 그 Claude가 Work Hub에 연결하고 규칙대로 씁니다. 연결 주소가 들어 있으니 다른 사람에게 보여 주지 마세요.</p>
+          <code class="box">${esc(buildGuide(mcp.url))}</code>
+          <div class="toolbar" style="margin-top:8px"><button class="btn small primary" id="copyins">가이드 복사</button></div>
         </section>
       </div>
     </div>`;
 
   main.querySelector('#copymcp').onclick = () => copy(mcp.url);
-  main.querySelector('#copyins').onclick = () => copy(CLAUDE_INSTRUCTION);
+  main.querySelector('#copyins').onclick = () => copy(buildGuide(mcp.url));
   main.querySelector('#rot').onclick = async () => {
     if (!(await confirmModal('주소를 새로 만들면 지금 주소로 연결된 Claude 커넥터는 더 이상 작동하지 않습니다. 새 주소로 다시 등록해야 합니다. 계속할까요?', '새로 만들기'))) return;
     await run(() => api('POST', '/mcp/rotate'));

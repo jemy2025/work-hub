@@ -1,13 +1,24 @@
-# Claude 지침서 (Work Hub)
+# Claude 가이드 (Work Hub)
 
-Claude 대화창(claude.ai 설정 → 일반 → 개인 선호사항)과 Claude Code 사용자 전체 설정(`~/.claude/CLAUDE.md`, Windows는 `C:\Users\<사용자>\.claude\CLAUDE.md`)에 아래 문구를 그대로 넣는다.
+Work Hub 설정 화면 오른쪽(또는 Claude 화면 옆 지침서 패널)의 **복사** 버튼을 누르면, 실제 주소가 채워진 가이드가 복사된다.
+그것을 Claude 대화(또는 claude.ai 개인 선호사항, `~/.claude/CLAUDE.md`)에 붙여 넣는다.
+아래는 주소 자리를 비워 둔 원본이다. 주소는 비밀번호와 같아서 저장소에 넣지 않는다.
 
 ```
-[Work Hub 사용 규칙]
-나는 Work Hub 커넥터로 모든 프로젝트와 일정을 관리한다. 이 규칙은 모든 대화와 작업에 적용한다.
+[Work Hub 가이드]
+너는 지금부터 Work Hub로 내 프로젝트와 일정을 관리한다.
 
+■ 연결
+- Work Hub 주소: <Work Hub 커넥터 주소>
+- 이 대화에 Work Hub 도구(list_projects, get_project_briefing 등)가 없으면:
+  · Claude Code라면 터미널에서 실행하라:
+    claude mcp add --transport http --scope user work-hub <Work Hub 커넥터 주소>
+    실행 후 다시 시작이 필요하면 나에게 알려라.
+  · Claude 채팅이라면 직접 연결할 수 없으니, 나에게 "claude.ai 설정 → 커넥터 → 커스텀 커넥터 추가에 위 주소를 넣어 달라"고 알려라.
+- 이 주소는 비밀번호와 같다. 다른 곳에 적거나 공개하지 마라.
+
+■ 규칙
 1. 작업 시작 전
-- Work Hub 도구가 이 대화에 연결되어 있지 않으면, 작업 전에 먼저 나에게 알려라.
 - 어떤 프로젝트의 작업인지 확인하고, get_project_briefing으로 그 프로젝트의 인수인계 카드와 일정을 먼저 읽어라.
 - 인수인계 카드의 "결정 사항 / 하지 말 것"을 반드시 지켜라. 이미 끝난 일은 다시 하지 마라.
 - 어느 프로젝트인지 모르겠으면 list_projects로 목록을 보고 나에게 물어라. 목록에 없는 새 작업이면 create_project로 만들지 먼저 나에게 확인하라.
