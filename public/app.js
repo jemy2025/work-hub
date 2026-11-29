@@ -1,7 +1,12 @@
 // Work Hub front-end (vanilla JS, hash routing).
 const $app = document.getElementById('app');
-const $modal = document.getElementById('modal-root');
-const $toast = document.getElementById('toast');
+// 창(메인 / 항상 위 작은 창)마다 모달·알림 자리가 따로 있다. 마지막으로 누른 창의 것을 쓴다.
+const MAIN_UI = { modal: document.getElementById('modal-root'), toast: document.getElementById('toast') };
+let $modal = MAIN_UI.modal;
+let $toast = MAIN_UI.toast;
+function useUi(u) { $modal = u.modal; $toast = u.toast; }
+document.addEventListener('pointerdown', () => useUi(MAIN_UI), true);
+document.addEventListener('keydown', () => useUi(MAIN_UI), true);
 
 const REMIND = [
   ['at', '정각'],
@@ -843,22 +848,8 @@ async function renderProject(pid) {
 }
 
 // ---------- mini (좁은 창용: 프로젝트별 오늘 할 일) ----------
-async function renderMini() {
-  const today = todayKst();
-  const prev = $app.querySelector('main.mini');
-  const keepTop = prev ? prev.scrollTop || document.scrollingElement.scrollTop : 0;
-  const main = shell('mini', '<div class="muted">불러오는 중…</div>');
-  main.classList.add('mini');
-  const [projects, todays, overdue] = await Promise.all([
-    loadProjects(),
-    api('GET', `/schedules?from=${today}&to=${today}`),
-    api('GET', `/schedules?to=${addDays(today, -1)}&include_done=0`),
-  ]);
-  state.miniOpenDone ||= new Set();
-  const byP = {};
-  for (const s of todays) (byP[s.project_id] ||= []).push(s);
-  const openTotal = todays.filter((s) => !s.done).length;
-  const miniItem = (s, pi) => `<div class="mi ${s.done ? 'is-done' : s.status === 'doing' ? 'is-doing' : ''}" data-s="${s.id}" style="--pc:${PCOLORS[pi % PCOLORS.length]}">
+function miniItemHtml(s, pi) {
+  return `<div class="mi ${s.done ? 'is-done' : s.status === 'doing' ? 'is-doing' : ''}" data-s="${s.id}" style="--pc:${PCOLORS[pi % PCOLORS.length]}">
       <input type="checkbox" class="cb" ${s.done ? 'checked' : ''} aria-label="완료">
       <div class="mi-body">
         <div class="mi-title">${s.time ? `<b>${s.time}</b> ` : ''}${esc(s.title)}</div>
@@ -866,12 +857,33 @@ async function renderMini() {
         ${!s.done && (s.items || []).length ? `<ul class="sc-items mi-items">${s.items.map((it) => `<li class="${it.done ? 'done' : ''}"><input type="checkbox" class="cb sm" data-item="${it.id}" ${it.done ? 'checked' : ''} aria-label="세부 일정 완료"><span>${it.time ? `<b>${it.time}</b> ` : ''}${esc(it.title)}</span></li>`).join('')}</ul>` : ''}
       </div>
     </div>`;
-  main.innerHTML = `
+}
+
+async function loadMiniData() {
+  const today = todayKst();
+  const [projects, todays, overdue] = await Promise.all([
+    loadProjects(),
+    api('GET', `/schedules?from=${today}&to=${today}`),
+    api('GET', `/schedules?to=${addDays(today, -1)}&include_done=0`),
+  ]);
+  return { today, projects, todays, overdue };
+}
+
+function miniHtml({ today, projects, todays, overdue }, { pip = false } = {}) {
+  state.miniOpenDone ||= new Set();
+  const byP = {};
+  for (const s of todays) (byP[s.project_id] ||= []).push(s);
+  const openTotal = todays.filter((s) => !s.done).length;
+  return `
+    ${pip ? `<div class="pip-bar">
+      <span class="pip-sum"><b>${fmtMD(today)}</b> 남은 일 <b>${openTotal}</b>${overdue.length ? ` · <span class="warn-t">밀린 일 ${overdue.length}</span>` : ''}</span>
+      <button class="btn small" id="pipToggle">${pipCollapsed() ? '펼치기 ▾' : '접기 ▴'}</button></div>` : ''}
     <div class="mini-head">
       <div><div class="mini-date">${fmtMD(today)} <span>${DOW[dow(today)]}요일</span></div>
       <div class="meta">오늘 남은 일 ${openTotal}개</div></div>
       <span class="spacer"></span>
       ${overdue.length ? `<button class="pill warn" id="miniOver"><span class="pill-n">${overdue.length}</span>밀린 일</button>` : ''}
+      ${!pip && 'documentPictureInPicture' in window ? '<button class="btn" id="pinTop" title="다른 프로그램 위에 항상 떠 있는 작은 창으로 엽니다">📌 항상 위</button>' : ''}
       <button class="btn icon" id="miniAdd" title="오늘 일정 추가" aria-label="오늘 일정 추가">+</button>
     </div>
     ${projects.map((p, pi) => {
@@ -880,28 +892,33 @@ async function renderMini() {
       const done = list.filter((s) => s.done);
       const exp = state.miniOpenDone.has(p.id);
       return `<section class="mini-proj">
-        <a class="ph" href="#/project/${p.id}"><span class="dot" style="background:${PCOLORS[pi % PCOLORS.length]}"></span><span class="pn">${esc(p.name)}</span><span class="pc">${open.length}</span></a>
-        ${open.map((s) => miniItem(s, pi)).join('') || (done.length ? '' : '<div class="mini-empty">오늘 일정 없음</div>')}
-        ${done.length ? `<button class="done-toggle" data-p="${p.id}">${exp ? '▾' : '▸'} 완료 ${done.length}개</button>${exp ? done.map((s) => miniItem(s, pi)).join('') : ''}` : ''}
+        <${pip ? 'div' : 'a'} class="ph" ${pip ? '' : `href="#/project/${p.id}"`}><span class="dot" style="background:${PCOLORS[pi % PCOLORS.length]}"></span><span class="pn">${esc(p.name)}</span><span class="pc">${open.length}</span></${pip ? 'div' : 'a'}>
+        ${open.map((s) => miniItemHtml(s, pi)).join('') || (done.length ? '' : '<div class="mini-empty">오늘 일정 없음</div>')}
+        ${done.length ? `<button class="done-toggle" data-p="${p.id}">${exp ? '▾' : '▸'} 완료 ${done.length}개</button>${exp ? done.map((s) => miniItemHtml(s, pi)).join('') : ''}` : ''}
       </section>`;
     }).join('') || '<div class="card">아직 프로젝트가 없습니다.</div>'}
-    <div class="mini-foot"><a href="#/" id="fullGrid">전체 일정표 보기</a> · <span class="meta">1분마다 자동 새로고침</span></div>`;
-  window.scrollTo(0, keepTop);
+    ${pip ? '<div class="mini-foot"><span class="meta">1분마다 자동 새로고침</span></div>' : '<div class="mini-foot"><a href="#/" id="fullGrid">전체 일정표 보기</a> · <span class="meta">1분마다 자동 새로고침</span></div>'}`;
+}
+
+function bindMini(root, data, rerender) {
+  const { today, todays, overdue } = data;
   const all = Object.fromEntries([...todays, ...overdue].map((s) => [s.id, s]));
-  main.querySelector('#miniOver')?.addEventListener('click', () => listModal('밀린 일 (지난 날짜, 미완료)', overdue, renderMini));
-  main.querySelector('#miniAdd').onclick = () => scheduleModal({ date: today, onSaved: renderMini });
-  main.querySelector('#fullGrid').onclick = () => { state.forceGrid = true; };
-  main.addEventListener('click', async (e) => {
+  root.querySelector('#miniOver')?.addEventListener('click', () => listModal('밀린 일 (지난 날짜, 미완료)', overdue, rerender));
+  root.querySelector('#miniAdd').onclick = () => scheduleModal({ date: today, onSaved: rerender });
+  root.querySelector('#fullGrid')?.addEventListener('click', () => { state.forceGrid = true; });
+  root.querySelector('#pinTop')?.addEventListener('click', openPinnedWindow);
+  root.querySelector('#pipToggle')?.addEventListener('click', () => setPipCollapsed(!pipCollapsed()));
+  root.addEventListener('click', async (e) => {
     const t = e.target.closest('.done-toggle');
     if (t) {
       const id = Number(t.dataset.p);
       state.miniOpenDone.has(id) ? state.miniOpenDone.delete(id) : state.miniOpenDone.add(id);
-      return renderMini();
+      return rerender();
     }
     const itemCb = e.target.closest('input[data-item]');
     if (itemCb) {
       await run(() => api('PATCH', `/items/${itemCb.dataset.item}`, { done: itemCb.checked }));
-      return renderMini();
+      return refreshAllMini();
     }
     const row = e.target.closest('.mi');
     if (!row) return;
@@ -909,18 +926,107 @@ async function renderMini() {
     if (e.target.matches('input.cb')) {
       await run(() => api('PATCH', `/schedules/${s.id}`, { done: e.target.checked }));
       toast(e.target.checked ? '완료 처리했습니다.' : '완료를 취소했습니다.');
-      return renderMini();
+      return refreshAllMini();
     }
     if (e.target.closest('.mi-items')) return;
-    scheduleModal({ schedule: s, onSaved: renderMini });
+    scheduleModal({ schedule: s, onSaved: refreshAllMini });
   });
 }
 
-// 미니 보기는 하루 종일 켜 두므로 1분마다, 그리고 창으로 돌아올 때 새로고침한다.
-function miniActive() {
-  return !!$app.querySelector('main.mini') && !$modal.innerHTML;
+async function renderMini() {
+  const prev = $app.querySelector('main.mini');
+  const keepTop = prev ? document.scrollingElement.scrollTop : 0;
+  const data = await loadMiniData();
+  const main = shell('mini', miniHtml(data));
+  main.classList.add('mini');
+  window.scrollTo(0, keepTop);
+  bindMini(main, data, renderMini);
 }
-setInterval(() => { if (miniActive() && document.visibilityState === 'visible') renderMini().catch(() => {}); }, 60000);
+
+// ---------- 항상 위 작은 창 (Document Picture-in-Picture) ----------
+// 작은 창 안에 미니 보기를 직접 그린다. 모달·알림도 그 창 안에 띄운다.
+const PIP_COLLAPSED_H = 96;
+let pip = null; // { win, ui, root }
+
+function pipCollapsed() {
+  try { return localStorage.getItem('wh_pip_collapsed') === '1'; } catch { return false; }
+}
+function setPipCollapsed(v) {
+  try { localStorage.setItem('wh_pip_collapsed', v ? '1' : '0'); } catch {}
+  if (!pip) return;
+  pip.win.document.documentElement.classList.toggle('pip-collapsed', v);
+  const btn = pip.win.document.getElementById('pipToggle');
+  if (btn) btn.textContent = v ? '펼치기 ▾' : '접기 ▴';
+  // 크롬이 창 크기 바꾸기를 허용하지 않으면 내용만 접힌다.
+  try {
+    if (v) {
+      try { localStorage.setItem('wh_pip_h', String(pip.win.outerHeight)); } catch {}
+      pip.win.resizeTo(pip.win.outerWidth, PIP_COLLAPSED_H);
+    } else {
+      let h = 600;
+      try { h = Number(localStorage.getItem('wh_pip_h')) || 600; } catch {}
+      pip.win.resizeTo(pip.win.outerWidth, Math.max(h, 320));
+    }
+  } catch {}
+}
+
+async function renderPip() {
+  if (!pip) return;
+  const data = await loadMiniData();
+  const top = pip.win.document.scrollingElement?.scrollTop || 0;
+  pip.root.innerHTML = `<main class="mini">${miniHtml(data, { pip: true })}</main>`;
+  pip.win.document.documentElement.classList.toggle('pip-collapsed', pipCollapsed());
+  pip.win.scrollTo(0, top);
+  bindMini(pip.root.firstElementChild, data, renderPip);
+}
+
+async function refreshAllMini() {
+  if ($app.querySelector('main.mini')) await renderMini().catch(() => {});
+  if (pip) await renderPip().catch(() => {});
+}
+
+async function openPinnedWindow() {
+  if (!('documentPictureInPicture' in window)) return toast('이 브라우저는 항상 위 창을 지원하지 않습니다. 크롬 최신 버전을 쓰세요.');
+  if (pip) return toast('항상 위 창이 이미 열려 있습니다.');
+  try {
+    const win = await window.documentPictureInPicture.requestWindow({ width: 380, height: pipCollapsed() ? PIP_COLLAPSED_H : 600 });
+    const d = win.document;
+    d.title = 'Work Hub';
+    d.documentElement.lang = 'ko';
+    d.documentElement.classList.add('pip');
+    // 메인 창의 글꼴·스타일을 그대로 가져온다.
+    for (const l of document.querySelectorAll('link[rel=stylesheet]')) {
+      const c = d.createElement('link');
+      c.rel = 'stylesheet';
+      c.href = l.href;
+      d.head.append(c);
+    }
+    d.body.innerHTML = '<div id="pip-app"><div class="boot">불러오는 중…</div></div><div id="pip-modal"></div><div id="pip-toast" role="status" aria-live="polite"></div>';
+    const ui = { modal: d.getElementById('pip-modal'), toast: d.getElementById('pip-toast') };
+    ui.toast.id = 'toast'; // 메인 창과 같은 알림 모양을 쓴다
+    pip = { win, ui, root: d.getElementById('pip-app') };
+    d.addEventListener('pointerdown', () => useUi(ui), true);
+    d.addEventListener('keydown', (e) => {
+      useUi(ui);
+      if (e.key === 'Escape' && ui.modal.innerHTML) ui.modal.innerHTML = '';
+    }, true);
+    win.addEventListener('pagehide', () => { pip = null; useUi(MAIN_UI); });
+    await renderPip();
+    toast('항상 위 창을 열었습니다. 이 창은 최소화해 두셔도 됩니다. 이 창을 닫으면 항상 위 창도 닫힙니다.');
+  } catch (e) {
+    pip = null;
+    toast(`항상 위 창을 열지 못했습니다: ${e.message || e}`);
+  }
+}
+
+// 미니 보기와 항상 위 창은 하루 종일 켜 두므로 1분마다, 그리고 창으로 돌아올 때 새로고침한다.
+function miniActive() {
+  return !!$app.querySelector('main.mini') && !MAIN_UI.modal.innerHTML;
+}
+setInterval(() => {
+  if (miniActive() && document.visibilityState === 'visible') renderMini().catch(() => {});
+  if (pip && !pip.ui.modal.innerHTML) renderPip().catch(() => {});
+}, 60000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && miniActive()) renderMini().catch(() => {}); });
 
 // ---------- trash ----------

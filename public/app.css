@@ -424,3 +424,14 @@ main.mini { max-width: 560px; padding: 12px 12px 20px; }
 .mi-items { margin-left: 0; }
 .mini-foot { text-align: center; font-size: 13px; color: var(--muted); margin-top: 14px; }
 @media (max-width: 560px) { .nav a { padding: 6px 6px; font-size: 13px; } .topbar { gap: 8px; } .brand { font-size: 0; gap: 0; } }
+
+/* 항상 위 작은 창 */
+html.pip main.mini { padding-top: 0; }
+.pip-bar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 8px; padding: 10px 12px; margin: 0 -12px 10px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.pip-sum { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
+.pip-sum b { font-variant-numeric: tabular-nums; }
+.warn-t { color: var(--warn); font-weight: 600; }
+html.pip-collapsed main.mini > :not(.pip-bar) { display: none; }
+html.pip-collapsed body { overflow: hidden; }
+html.pip-collapsed .pip-bar { margin-bottom: 0; border-bottom: 0; }
+html.pip .mini-foot a { display: none; }
