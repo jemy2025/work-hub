@@ -123,6 +123,24 @@ async function run(fn) {
   }
 }
 
+const STATUS_LABEL = { todo: '할 일', doing: '진행 중', done: '완료' };
+const NOTE_KIND = { note: '메모', carry: '이어서 하기', done: '완료 메모', import: '이전 완료 내용' };
+
+function noteHtml(n) {
+  const head = n.kind === 'carry'
+    ? `${fmtMD(n.from_date)} → ${fmtMD(n.to_date)}로 이어감${n.progress != null ? ` · ${n.progress}%` : ''}`
+    : NOTE_KIND[n.kind] || '메모';
+  return `<li class="note k-${n.kind}"><div class="note-head"><span class="note-kind">${esc(head)}</span>
+    <span class="meta">${fmtStamp(n.created_at)} · ${BY_LABEL[n.created_by] || esc(n.created_by)}</span></div>
+    ${n.body ? `<div class="note-body">${esc(n.body)}</div>` : ''}</li>`;
+}
+
+function progressBar(s) {
+  const p = s.progress_effective ?? 0;
+  if (s.status === 'done' || (s.status === 'todo' && !p)) return '';
+  return `<div class="pbar" title="진척율 ${p}%"><span style="width:${p}%"></span></div>`;
+}
+
 function itemProgress(s) {
   const n = (s.items || []).length;
   if (!n) return '';
@@ -305,11 +323,26 @@ function scheduleModal({ schedule, projectId, date, onSaved }) {
       <div class="field"><span class="flabel">세부 일정</span>
         <div id="items"></div>
         <button type="button" class="btn small" id="additem">+ 세부 일정 추가</button></div>
-      <label class="check" style="margin-bottom:10px"><input type="checkbox" name="done" ${s.done ? 'checked' : ''}> 완료</label>
-      <label class="field"><span>완료 내용</span><textarea name="done_note" rows="3" placeholder="무엇을 했고 결과가 어떤지">${esc(s.done_note)}</textarea></label>
+      <div class="field"><span class="flabel">상태</span>
+        <div class="seg">${Object.entries(STATUS_LABEL).map(([v, l]) => `<label><input type="radio" name="status" value="${v}" ${(s.status || 'todo') === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div>
+      <div class="field"><span class="flabel">진척율 <b id="pv"></b></span>
+        <input type="range" name="progress" min="0" max="100" step="5" value="${s.progress || 0}" class="prange">
+        <span class="meta" id="pauto" hidden>세부 일정이 있어서 체크한 비율로 자동 계산됩니다.</span></div>
+      <label class="field" id="donememo" hidden><span>완료 메모 (선택)</span><textarea name="done_note" rows="2" placeholder="무엇을 했고 결과가 어떤지"></textarea></label>
+      ${!isNew ? `<div class="field"><span class="flabel">진행 기록</span>
+        <div class="note-add"><textarea id="newnote" rows="2" placeholder="진행 메모를 남기세요. 적은 시각이 자동으로 붙습니다."></textarea>
+        <button type="button" class="btn small" id="addnote">메모 남기기</button></div>
+        <ul class="notes" id="notes">${(s.notes || []).map(noteHtml).join('') || '<li class="empty">아직 기록이 없습니다.</li>'}</ul></div>
+      <div class="carry" id="carry" hidden>
+        <div class="row"><label class="field"><span>이어서 할 날짜</span><input type="date" id="carryDate"></label>
+        <label class="field"><span>지금까지 진척율</span><input type="text" id="carryProg" disabled></label></div>
+        <label class="field"><span>어디까지 했고 무엇이 남았는지 (선택)</span><textarea id="carryNote" rows="2"></textarea></label>
+        <div class="foot"><span class="spacer"></span><button type="button" class="btn" id="carryCancel">취소</button><button type="button" class="btn primary" id="carryGo">이 날짜로 넘기기</button></div>
+      </div>` : ''}
       ${!isNew ? `<div class="meta" style="margin-bottom:8px">등록: ${BY_LABEL[s.created_by] || esc(s.created_by)} · ${fmtStamp(s.created_at)}${s.done_at ? ` · 완료: ${fmtStamp(s.done_at)}` : ''}</div>` : ''}
       <div class="foot">
         ${!isNew ? '<button type="button" class="btn danger" id="del">삭제</button>' : ''}
+        ${!isNew && s.status !== 'done' ? '<button type="button" class="btn" id="carryOpen">이어서 하기 →</button>' : ''}
         <span class="spacer"></span>
         <button type="button" class="btn" id="cancel">취소</button>
         <button class="btn primary">저장</button>
@@ -330,15 +363,49 @@ function scheduleModal({ schedule, projectId, date, onSaved }) {
         return row;
       };
       (s.items || []).forEach((it) => itemRow(it));
+      const $range = m.querySelector('input[name=progress]');
+      const syncProgress = () => {
+        const rows = [...$items.querySelectorAll('.item-row')].filter((r) => r.querySelector('.i-title').value.trim());
+        const st = m.querySelector('input[name=status]:checked').value;
+        let val = Number($range.value);
+        if (rows.length) val = Math.round((rows.filter((r) => r.querySelector('.i-done').checked).length / rows.length) * 100);
+        if (st === 'done') val = 100;
+        $range.disabled = !!rows.length || st === 'done';
+        if (rows.length || st === 'done') $range.value = val;
+        m.querySelector('#pauto').hidden = !rows.length;
+        m.querySelector('#pv').textContent = `${val}%`;
+        m.querySelector('#donememo').hidden = !(st === 'done' && s.status !== 'done');
+        return val;
+      };
+      $range.oninput = () => {
+        const st = m.querySelector('input[name=status]:checked');
+        if (st.value === 'todo' && Number($range.value) > 0) m.querySelector('input[name=status][value=doing]').checked = true;
+        syncProgress();
+      };
+      m.querySelectorAll('input[name=status]').forEach((r) => (r.onchange = syncProgress));
+      $items.addEventListener('input', syncProgress);
+      $items.addEventListener('change', syncProgress);
+      $items.addEventListener('click', () => setTimeout(syncProgress, 0));
+      syncProgress();
+      m.querySelector('#addnote')?.addEventListener('click', async () => {
+        const body = m.querySelector('#newnote').value.trim();
+        if (!body) return toast('메모를 적어 주세요.');
+        const u = await run(() => api('POST', `/schedules/${s.id}/notes`, { body }));
+        s.notes = u.notes;
+        m.querySelector('#newnote').value = '';
+        m.querySelector('#notes').innerHTML = u.notes.map(noteHtml).join('');
+        toast('메모를 남겼습니다.');
+        changed = true;
+      });
+      let changed = false;
       m.querySelector('#additem').onclick = () => itemRow().querySelector('.i-title').focus();
       m.querySelector('#cancel').onclick = closeModal;
       m.querySelector('#del')?.addEventListener('click', async () => {
         closeModal();
         await trashWithUndo(s, onSaved);
       });
-      m.querySelector('#sf').onsubmit = async (e) => {
-        e.preventDefault();
-        const f = new FormData(e.target);
+      const save = async () => {
+        const f = new FormData(m.querySelector('#sf'));
         const data = {
           project_id: Number(f.get('project_id')),
           title: f.get('title'),
@@ -346,8 +413,9 @@ function scheduleModal({ schedule, projectId, date, onSaved }) {
           time: f.get('time') || null,
           remind: f.get('remind'),
           content: f.get('content'),
-          done: f.get('done') === 'on',
-          done_note: f.get('done_note'),
+          status: f.get('status'),
+          progress: Number(m.querySelector('input[name=progress]').value),
+          done_note: f.get('done_note') || '',
         };
         const rows = [...$items.querySelectorAll('.item-row')].map((r, i) => ({
           id: r.dataset.id ? Number(r.dataset.id) : null,
@@ -370,10 +438,34 @@ function scheduleModal({ schedule, projectId, date, onSaved }) {
             }
           }
         });
+      };
+      m.querySelector('#sf').onsubmit = async (e) => {
+        e.preventDefault();
+        await save();
         closeModal();
         toast('저장했습니다.');
         onSaved?.();
       };
+      const $carry = m.querySelector('#carry');
+      m.querySelector('#carryOpen')?.addEventListener('click', () => {
+        const base = s.date > todayKst() ? s.date : todayKst();
+        m.querySelector('#carryDate').value = addDays(base, 1);
+        m.querySelector('#carryProg').value = `${syncProgress()}%`;
+        $carry.hidden = false;
+        $carry.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      });
+      m.querySelector('#carryCancel')?.addEventListener('click', () => ($carry.hidden = true));
+      m.querySelector('#carryGo')?.addEventListener('click', async () => {
+        const to = m.querySelector('#carryDate').value;
+        if (!to) return toast('날짜를 고르세요.');
+        await save();
+        await run(() => api('POST', `/schedules/${s.id}/carry`, { to_date: to, note: m.querySelector('#carryNote').value }));
+        closeModal();
+        toast(`${fmtMD(to)}로 넘겼습니다.`);
+        onSaved?.();
+      });
+      const origClose = m.querySelector('#cancel').onclick;
+      m.querySelector('#cancel').onclick = () => { origClose?.(); if (changed) onSaved?.(); };
     }
   );
 }
@@ -423,12 +515,13 @@ function scheduleCard(s, today) {
   const overdue = !s.done && s.date < today;
   const items = s.items || [];
   const shown = s.done ? [] : items.slice(0, 5);
-  return `<div class="sc ${s.done ? 'is-done' : overdue ? 'is-overdue' : 'is-open'}" data-s="${s.id}" title="${esc(s.content)}">
+  return `<div class="sc ${s.done ? 'is-done' : overdue ? 'is-overdue' : s.status === 'doing' ? 'is-doing' : 'is-open'}" data-s="${s.id}" title="${esc(s.content)}">
     <div class="sc-top">
       <input type="checkbox" class="cb" ${s.done ? 'checked' : ''} aria-label="완료">
       <div class="sc-body">
         <div class="sc-title">${esc(s.title)}</div>
-        <div class="sc-meta">${s.time ? `<span class="sc-time">${s.time}</span>` : ''}${overdue ? '<span class="tag warn">밀림</span>' : ''}${itemProgress(s)}${s.created_by === 'claude' ? '<span class="tag">Claude</span>' : ''}</div>
+        <div class="sc-meta">${s.time ? `<span class="sc-time">${s.time}</span>` : ''}${s.status === 'doing' ? `<span class="tag doing">진행 중 ${s.progress_effective}%</span>` : ''}${overdue ? '<span class="tag warn">밀림</span>' : ''}${(s.notes || []).some((n) => n.kind === 'carry') ? '<span class="tag" title="다른 날에서 이어온 일정">↪ 이어짐</span>' : ''}${itemProgress(s)}${s.created_by === 'claude' ? '<span class="tag">Claude</span>' : ''}${(s.notes || []).length ? `<span class="tag" title="진행 기록">메모 ${s.notes.length}</span>` : ''}</div>
+        ${progressBar(s)}
       </div>
     </div>
     ${shown.length ? `<ul class="sc-items">${shown.map((it) => `<li class="${it.done ? 'done' : ''}"><input type="checkbox" class="cb sm" data-item="${it.id}" ${it.done ? 'checked' : ''} aria-label="세부 일정 완료"><span>${it.time ? `<b>${it.time}</b> ` : ''}${esc(it.title)}</span></li>`).join('')}${items.length > shown.length ? `<li class="more">외 ${items.length - shown.length}개</li>` : ''}</ul>` : ''}
@@ -585,11 +678,12 @@ async function renderProject(pid) {
     return `<li class="item ${s.done ? 'done' : ''}" data-s="${s.id}">
       <input type="checkbox" ${s.done ? 'checked' : ''} aria-label="완료">
       <div class="main">
-        <div class="ttl">${esc(s.title)} ${itemProgress(s)}${overdue ? '<span class="badge warn">지남</span>' : ''}${s.created_by === 'claude' ? '<span class="badge">Claude</span>' : ''}</div>
+        <div class="ttl">${esc(s.title)} ${itemProgress(s)}${s.status === 'doing' ? `<span class="badge doing">진행 중 ${s.progress_effective}%</span>` : ''}${overdue ? '<span class="badge warn">지남</span>' : ''}${s.created_by === 'claude' ? '<span class="badge">Claude</span>' : ''}</div>
         <div class="meta">${fmtDateLong(s.date)}${s.time ? ' ' + s.time : ''} · 알림 ${REMIND_LABEL[s.remind] || ''}</div>
         ${s.content ? `<div class="desc">${esc(s.content)}</div>` : ''}
         ${(s.items || []).length ? `<ul class="sublist">${s.items.map((it) => `<li><label class="check"><input type="checkbox" data-item="${it.id}" ${it.done ? 'checked' : ''}>${it.time ? `<span class="t">${it.time}</span>` : ''}<span class="${it.done ? 'ttl-done' : ''}">${esc(it.title)}</span></label></li>`).join('')}</ul>` : ''}
-        ${s.done_note ? `<div class="desc"><b>완료 내용:</b> ${esc(s.done_note)}</div>` : ''}
+        ${progressBar(s)}
+        ${(s.notes || [])[0] ? `<div class="desc"><b>${esc(NOTE_KIND[s.notes[0].kind] || '메모')}:</b> ${esc(s.notes[0].kind === 'carry' ? `${fmtMD(s.notes[0].from_date)} → ${fmtMD(s.notes[0].to_date)} ${s.notes[0].body}` : s.notes[0].body)}</div>` : ''}
       </div>
       <div class="acts"><button class="btn small" data-edit>수정</button></div>
     </li>`;
@@ -664,9 +758,7 @@ async function renderProject(pid) {
     });
     li.querySelector('input[type=checkbox]:not([data-item])').onchange = async (e) => {
       await run(() => api('PATCH', `/schedules/${s.id}`, { done: e.target.checked }));
-      if (e.target.checked && !s.done_note) {
-        toast('완료 처리했습니다. 완료 내용은 수정에서 적을 수 있습니다.');
-      } else toast(e.target.checked ? '완료 처리했습니다.' : '미완료로 바꿨습니다.');
+      toast(e.target.checked ? '완료 처리했습니다. 메모는 일정을 눌러 남길 수 있습니다.' : '완료를 취소했습니다.');
       reload();
     };
   });
@@ -889,13 +981,16 @@ const CLAUDE_GUIDE_TEMPLATE = `[Work Hub 가이드]
 2. 작업 중
 - 날짜가 정해진 할 일이 생기면 add_schedule로 그 프로젝트에 일정을 등록하라. 날짜와 시간은 한국 시간 기준이다.
 - 일정 안에 여러 단계가 있으면 세부 일정(체크리스트, 시간은 선택)으로 넣어라. 새 일정이면 add_schedule의 items로, 이미 있는 일정이면 add_schedule_items로 넣는다.
+- 일정을 시작하면 update_schedule로 상태를 진행 중(doing)으로 바꾸고, 진척율(progress, %)을 갱신하라. 세부 일정이 있는 일정은 체크한 비율로 진척율이 자동 계산된다.
+- 진행하면서 남길 내용이 있으면 add_schedule_note로 진행 메모를 남겨라.
 - "결정 사항 / 하지 말 것"에는 내가 정한 것만 넣어라. 네가 혼자 판단한 것은 넣지 마라. 넣기 전에 넣을 문장을 먼저 보여 주고 내 승인을 받아라.
 
 3. 갱신하는 때
 - 커밋·푸시할 때마다, 일정 하나를 끝낼 때마다, 내가 작업을 마무리하자고 할 때 update_handoff로 "현재 상태"와 "다음 할 일"을 갱신하라.
 - 이 대화의 링크를 알고 있으면 "현재 대화 링크"도 갱신하라.
 - 끝낸 세부 일정은 update_schedule_item으로 체크하라.
-- 끝낸 일정은 complete_schedule로 완료 처리하고, 무엇을 했는지 기록하라.
+- 그날 다 못 끝낸 일정은 carry_over_schedule로 이어서 할 날짜로 넘기고, 어디까지 했고 무엇이 남았는지 note에 적어라.
+- 끝낸 일정은 complete_schedule로 완료 처리하고, 무엇을 했는지 완료 메모로 기록하라. 완료한 뒤에 덧붙일 내용은 add_schedule_note로 남겨라.
 - 무엇을 갱신했는지 나에게 짧게 알려라.
 
 4. 덮어쓰기 막기

@@ -3,7 +3,7 @@
 // add/list/update/complete schedules. Not allowed: delete, accounts.
 import {
   UserError, listProjects, createProject, updateProject, createSchedule, updateSchedule,
-  listSchedules, getSchedule, todayKst, nowKstTime, REMIND_LABELS, addItems, updateItem, trashSchedule,
+  listSchedules, getSchedule, todayKst, nowKstTime, REMIND_LABELS, addItems, updateItem, trashSchedule, addNote, carryOver, STATUS,
 } from './shared.js';
 
 const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -12,7 +12,8 @@ const BY = 'claude';
 const INSTRUCTIONS = `이 서버는 사용자의 개인 일정·프로젝트 관리 시스템(Work Hub)입니다.
 - 프로젝트 작업을 시작하기 전에 반드시 get_project_briefing으로 그 프로젝트의 인수인계 카드와 일정을 먼저 읽고, 특히 "결정 사항 / 하지 말 것"을 지키세요. 이미 끝난 일을 다시 하지 마세요.
 - 작업을 마치거나 중요한 진전이 있으면 update_handoff로 현재 상태와 다음 할 일을 갱신하세요. 지금 대화 링크를 알고 있다면 current_chat_link도 갱신하세요.
-- 끝낸 일정은 complete_schedule로 완료 처리하고 무엇을 했는지 done_note에 기록하세요.
+- 일정은 할 일 → 진행 중 → 완료 상태와 진척율(%)이 있습니다. 진행하면서 update_schedule로 상태·진척율을 바꾸고, add_schedule_note로 진행 메모를 남기세요.
+- 그날 다 못 끝낸 일정은 carry_over_schedule로 다른 날짜로 넘기세요. 끝낸 일정은 complete_schedule로 완료 처리하고 무엇을 했는지 기록하세요.
 - 날짜와 시간은 모두 한국 시간(KST) 기준입니다. 날짜는 YYYY-MM-DD, 시간은 HH:MM(24시간제)입니다.
 - 일정은 delete_schedule로 휴지통에 보낼 수 있습니다. 사용자는 사이트의 휴지통에서 되살릴 수 있습니다. 영구 삭제와 계정 정보는 이 서버로 다룰 수 없습니다.`;
 
@@ -101,6 +102,8 @@ const TOOLS = [
         time: { type: 'string', description: '시간 HH:MM (KST, 24시간제). 생략 가능' },
         content: { type: 'string', description: '일정 내용' },
         remind: remindArg,
+        status: { type: 'string', enum: ['todo', 'doing', 'done'], description: '상태 (기본 todo=할 일)' },
+        progress: { type: 'integer', minimum: 0, maximum: 100, description: '진척율(%) (선택)' },
         items: itemsArg,
       },
       required: ['project', 'title', 'date'],
@@ -119,15 +122,17 @@ const TOOLS = [
         time: { type: 'string', description: 'HH:MM 또는 빈 문자열' },
         content: { type: 'string' },
         remind: remindArg,
-        done: { type: 'boolean', description: '완료 여부' },
-        done_note: { type: 'string', description: '완료 내용 (무엇을 했는지)' },
+        status: { type: 'string', enum: ['todo', 'doing', 'done'], description: '상태: todo=할 일, doing=진행 중, done=완료' },
+        progress: { type: 'integer', minimum: 0, maximum: 100, description: '진척율(%). 세부 일정이 있으면 세부 일정 체크 비율이 우선합니다.' },
+        done: { type: 'boolean', description: '완료 여부 (status와 같은 뜻, status가 우선)' },
+        note: { type: 'string', description: '이 변경과 함께 남길 진행 메모 (선택)' },
       },
       required: ['schedule_id'],
     },
   },
   {
     name: 'complete_schedule',
-    description: '일정을 완료 처리하고 완료 내용을 기록합니다.',
+    description: '일정을 완료 처리하고, 무엇을 했는지 완료 메모로 기록합니다. 완료한 뒤에도 add_schedule_note로 메모를 더 남길 수 있습니다.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -135,6 +140,29 @@ const TOOLS = [
         done_note: { type: 'string', description: '완료 내용: 무엇을 했고 결과가 어떤지' },
       },
       required: ['schedule_id', 'done_note'],
+    },
+  },
+  {
+    name: 'add_schedule_note',
+    description: '일정에 진행 메모를 남깁니다. 적은 시각이 자동으로 붙고, 진행 중이든 완료 후든 몇 번이든 남길 수 있습니다.',
+    inputSchema: {
+      type: 'object',
+      properties: { schedule_id: { type: 'integer' }, body: { type: 'string', description: '메모 내용' } },
+      required: ['schedule_id', 'body'],
+    },
+  },
+  {
+    name: 'carry_over_schedule',
+    description: '그날 다 못 끝낸 일정을 다른 날짜로 넘겨 이어서 합니다. 넘기기 전 날짜, 그때의 진척율, 메모가 기록으로 남고 상태는 진행 중이 됩니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        schedule_id: { type: 'integer' },
+        to_date: { type: 'string', description: '이어서 할 날짜 YYYY-MM-DD (KST)' },
+        progress: { type: 'integer', minimum: 0, maximum: 100, description: '지금까지의 진척율(%) (선택)' },
+        note: { type: 'string', description: '어디까지 했고 무엇이 남았는지 (선택)' },
+      },
+      required: ['schedule_id', 'to_date'],
     },
   },
   {
@@ -187,9 +215,19 @@ function fmtSchedule(s) {
     date: s.date,
     time: s.time,
     content: s.content,
+    status: STATUS[s.status] || s.status,
+    progress: s.progress_effective ?? s.progress,
     done: !!s.done,
-    done_note: s.done_note,
     remind: REMIND_LABELS[s.remind],
+    recent_notes: (s.notes || []).slice(0, 3).map((n) => ({
+      kind: { note: '메모', carry: '이어서 하기', done: '완료 메모', import: '이전 완료 내용' }[n.kind] || n.kind,
+      body: n.body,
+      progress: n.progress,
+      from_date: n.from_date,
+      to_date: n.to_date,
+      by: n.created_by,
+      at: n.created_at,
+    })),
     items: (s.items || []).map((it) => ({ id: it.id, title: it.title, time: it.time, done: !!it.done })),
   };
 }
@@ -287,7 +325,7 @@ async function callTool(db, name, a = {}) {
       const p = await resolveProject(db, a.project);
       const s = await createSchedule(
         db,
-        { project_id: p.id, title: a.title, date: a.date, time: a.time, content: a.content, remind: a.remind },
+        { project_id: p.id, title: a.title, date: a.date, time: a.time, content: a.content, remind: a.remind, status: a.status, progress: a.progress },
         BY
       );
       if (Array.isArray(a.items) && a.items.length) {
@@ -299,17 +337,27 @@ async function callTool(db, name, a = {}) {
     case 'update_schedule': {
       if (!Number.isInteger(a.schedule_id)) throw new UserError('schedule_id(정수)가 필요합니다.');
       const patch = {};
-      for (const f of ['title', 'date', 'time', 'content', 'remind', 'done', 'done_note']) {
+      for (const f of ['title', 'date', 'time', 'content', 'remind', 'done', 'status', 'progress', 'note']) {
         if (a[f] !== undefined) patch[f] = a[f];
       }
       if (a.project !== undefined) patch.project_id = (await resolveProject(db, a.project)).id;
-      const s = await updateSchedule(db, a.schedule_id, patch);
+      const s = await updateSchedule(db, a.schedule_id, patch, BY);
       return { updated: fmtSchedule(s) };
     }
     case 'complete_schedule': {
       if (!Number.isInteger(a.schedule_id)) throw new UserError('schedule_id(정수)가 필요합니다.');
-      const s = await updateSchedule(db, a.schedule_id, { done: true, done_note: a.done_note ?? '' });
+      const s = await updateSchedule(db, a.schedule_id, { status: 'done', done_note: a.done_note ?? '' }, BY);
       return { completed: fmtSchedule(s) };
+    }
+    case 'add_schedule_note': {
+      if (!Number.isInteger(a.schedule_id)) throw new UserError('schedule_id(정수)가 필요합니다.');
+      await addNote(db, a.schedule_id, { kind: 'note', body: a.body }, BY);
+      return { updated: fmtSchedule(await getSchedule(db, a.schedule_id)) };
+    }
+    case 'carry_over_schedule': {
+      if (!Number.isInteger(a.schedule_id)) throw new UserError('schedule_id(정수)가 필요합니다.');
+      const s = await carryOver(db, a.schedule_id, { to_date: a.to_date, progress: a.progress, note: a.note }, BY);
+      return { carried: fmtSchedule(s) };
     }
     case 'delete_schedule': {
       if (!Number.isInteger(a.schedule_id)) throw new UserError('schedule_id(정수)가 필요합니다.');

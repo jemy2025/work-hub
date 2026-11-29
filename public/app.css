@@ -372,3 +372,32 @@ input.cb.sm:checked::after { width: 7px; height: 4px; }
 .sc::before { background: var(--pc, var(--accent)); }
 .sc.is-overdue::before { background: var(--warn); }
 .sc.is-done::before { background: var(--border-strong); }
+
+/* 상태 · 진척율 · 진행 기록 */
+.seg { display: inline-flex; background: var(--surface-2); border-radius: 10px; padding: 3px; gap: 2px; }
+.seg label { position: relative; cursor: pointer; }
+.seg input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
+.seg span { display: block; padding: 6px 14px; border-radius: 8px; font-size: 14px; font-weight: 600; color: var(--muted); }
+.seg input:checked + span { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(17,24,39,.12); }
+.seg input:focus-visible + span { outline: 2px solid var(--accent); }
+.flabel b { color: var(--accent-ink); font-variant-numeric: tabular-nums; margin-left: 4px; }
+.prange { width: 100%; accent-color: var(--accent); }
+.prange:disabled { opacity: .55; }
+div.field { margin-bottom: 14px; }
+.pbar { height: 5px; border-radius: 999px; background: var(--surface-2); overflow: hidden; margin-top: 7px; }
+.pbar span { display: block; height: 100%; background: var(--pc, var(--accent)); border-radius: 999px; }
+.item .pbar { max-width: 240px; }
+.tag.doing, .badge.doing { color: var(--accent-ink); background: var(--accent-soft); }
+.sc.is-doing { border-color: color-mix(in srgb, var(--pc, var(--accent)) 35%, var(--border)); }
+.note-add { display: flex; gap: 8px; align-items: flex-end; margin-bottom: 10px; }
+.note-add textarea { min-height: 56px; }
+.notes { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow: auto; }
+.note { border-left: 3px solid var(--border-strong); padding: 6px 0 6px 10px; margin-bottom: 8px; }
+.note.k-carry { border-left-color: var(--accent); }
+.note.k-done { border-left-color: var(--ok); }
+.note-head { display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+.note-kind { font-size: 13px; font-weight: 700; }
+.note-body { font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 2px; }
+.carry { background: var(--accent-soft); border-radius: 12px; padding: 12px; margin: 4px 0 12px; }
+@media (max-width: 640px) { .note-add { flex-direction: column; align-items: stretch; } .seg span { padding: 6px 10px; } }
+[hidden] { display: none !important; }

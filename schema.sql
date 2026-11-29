@@ -30,7 +30,9 @@ CREATE TABLE IF NOT EXISTS schedules (
   created_by TEXT NOT NULL DEFAULT 'web',
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
-  deleted_at TEXT                -- 휴지통에 들어간 시각 (NULL이면 보통 일정)
+  deleted_at TEXT,               -- 휴지통에 들어간 시각 (NULL이면 보통 일정)
+  status TEXT NOT NULL DEFAULT 'todo',   -- todo | doing | done (done 칸과 함께 맞춘다)
+  progress INTEGER NOT NULL DEFAULT 0    -- 직접 정한 진척율 (세부 일정이 있으면 그 비율을 씀)
 );
 CREATE INDEX IF NOT EXISTS idx_sched_date ON schedules(date);
 CREATE INDEX IF NOT EXISTS idx_sched_project ON schedules(project_id, date);
@@ -84,3 +86,17 @@ CREATE TABLE IF NOT EXISTS schedule_items (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
 );
 CREATE INDEX IF NOT EXISTS idx_items_schedule ON schedule_items(schedule_id, sort_order);
+
+-- 진행 메모 / 이어서 하기 기록
+CREATE TABLE IF NOT EXISTS schedule_notes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  schedule_id INTEGER NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL DEFAULT 'note',   -- note | carry | done | import
+  body TEXT NOT NULL DEFAULT '',
+  progress INTEGER,                    -- 그때의 진척율
+  from_date TEXT,                      -- 이어서 하기: 원래 날짜
+  to_date TEXT,                        -- 이어서 하기: 넘긴 날짜
+  created_by TEXT NOT NULL DEFAULT 'web',
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_notes_schedule ON schedule_notes(schedule_id, created_at);

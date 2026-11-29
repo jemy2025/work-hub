@@ -1,7 +1,7 @@
 // HTTP handler: JSON API, MCP endpoint, embedded static files.
 import {
   UserError, listProjects, getProject, createProject, updateProject, createSchedule, updateSchedule,
-  listSchedules, getSchedule, sendPushToAll, nowIso, addItems, updateItem, trashSchedule, restoreSchedule, listTrash,
+  listSchedules, getSchedule, sendPushToAll, nowIso, addItems, updateItem, trashSchedule, restoreSchedule, listTrash, addNote, carryOver,
 } from './shared.js';
 import {
   hashPassword, verifyPassword, getSetting, setSetting, createSession, destroySession, isLoggedIn,
@@ -135,6 +135,15 @@ async function api(req, env, url) {
       await trashSchedule(db, sid); // 휴지통으로 (되살릴 수 있음)
       return json({ ok: true, trashed: true });
     }
+  }
+  if ((mm = path.match(/^\/schedules\/(\d+)\/notes$/)) && m === 'POST') {
+    const b = await body(req);
+    await addNote(db, id(mm[1]), { kind: 'note', body: b.body }, 'web');
+    return json(await getSchedule(db, id(mm[1])));
+  }
+  if ((mm = path.match(/^\/schedules\/(\d+)\/carry$/)) && m === 'POST') {
+    const b = await body(req);
+    return json(await carryOver(db, id(mm[1]), { to_date: b.to_date, progress: b.progress, note: b.note }, 'web'));
   }
   if ((mm = path.match(/^\/schedules\/(\d+)\/restore$/)) && m === 'POST') {
     return json(await restoreSchedule(db, id(mm[1])));

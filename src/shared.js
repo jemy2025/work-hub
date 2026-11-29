@@ -151,7 +151,56 @@ async function attachItems(db, schedules) {
       .all();
     for (const it of results) byId.get(it.schedule_id)?.items.push(it);
   }
+  for (const s of schedules) s.progress_effective = effectiveProgress(s);
+  await attachNotes(db, schedules);
   return schedules;
+}
+
+export function effectiveProgress(s) {
+  if (s.status === 'done') return 100;
+  const n = (s.items || []).length;
+  if (n) return Math.round((s.items.filter((i) => i.done).length / n) * 100);
+  return s.progress || 0;
+}
+
+async function attachNotes(db, schedules) {
+  const byId = new Map(schedules.map((s) => [s.id, s]));
+  for (const s of schedules) s.notes = [];
+  const ids = [...byId.keys()];
+  for (let i = 0; i < ids.length; i += 90) {
+    const chunk = ids.slice(i, i + 90);
+    const { results } = await db
+      .prepare(`SELECT * FROM schedule_notes WHERE schedule_id IN (${chunk.map(() => '?').join(',')}) ORDER BY created_at DESC, id DESC`)
+      .bind(...chunk)
+      .all();
+    for (const n of results) byId.get(n.schedule_id)?.notes.push(n);
+  }
+}
+
+// ---------- 진행 메모 / 이어서 하기 ----------
+
+export async function addNote(db, scheduleId, { kind = 'note', body = '', progress = null, from_date = null, to_date = null }, by) {
+  const s = await db.prepare('SELECT id FROM schedules WHERE id = ? AND deleted_at IS NULL').bind(scheduleId).first();
+  if (!s) throw new UserError(`일정을 찾을 수 없습니다: id ${scheduleId}`);
+  body = cleanText(body).trim();
+  if (kind === 'note' && !body) throw new UserError('메모가 비어 있습니다.');
+  return db
+    .prepare('INSERT INTO schedule_notes (schedule_id, kind, body, progress, from_date, to_date, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *')
+    .bind(scheduleId, kind, body, progress, from_date, to_date, by, nowIso())
+    .first();
+}
+
+export async function carryOver(db, id, { to_date, progress, note }, by) {
+  const s = await getSchedule(db, id);
+  if (!s) throw new UserError(`일정을 찾을 수 없습니다: id ${id}`);
+  if (s.status === 'done') throw new UserError('완료한 일정은 이어서 할 수 없습니다. 먼저 상태를 바꾸세요.');
+  const to = normDate(to_date);
+  if (to === s.date) throw new UserError('지금과 같은 날짜입니다. 다른 날짜를 고르세요.');
+  const patch = { date: to, status: s.status === 'todo' ? 'doing' : s.status };
+  if (progress !== undefined && progress !== null && progress !== '') patch.progress = progress;
+  const u = await updateSchedule(db, id, patch, by);
+  await addNote(db, id, { kind: 'carry', body: note ?? '', progress: u.progress_effective, from_date: s.date, to_date: to }, by);
+  return getSchedule(db, id);
 }
 
 export async function getItem(db, id) {
@@ -194,10 +243,27 @@ export async function updateItem(db, id, patch) {
   if (patch.time !== undefined) next.time = normTime(patch.time);
   if (patch.done !== undefined) next.done = patch.done ? 1 : 0;
   if (patch.sort_order !== undefined) next.sort_order = Number(patch.sort_order) || 0;
-  return db
+  const row = await db
     .prepare('UPDATE schedule_items SET title = ?, time = ?, done = ?, sort_order = ? WHERE id = ? RETURNING *')
     .bind(next.title, next.time, next.done, next.sort_order, id)
     .first();
+  if (next.done) await db.prepare("UPDATE schedules SET status = 'doing' WHERE id = ? AND status = 'todo'").bind(it.schedule_id).run();
+  return row;
+}
+
+export const STATUS = { todo: '할 일', doing: '진행 중', done: '완료' };
+
+function normStatus(v) {
+  if (v === undefined || v === null || v === '') return undefined;
+  if (!(v in STATUS)) throw new UserError(`상태 값이 올바르지 않습니다: "${v}" (todo, doing, done 중 하나)`);
+  return v;
+}
+
+function normProgress(v) {
+  if (v === undefined || v === null || v === '') return undefined;
+  const n = Math.round(Number(v));
+  if (!Number.isFinite(n) || n < 0 || n > 100) throw new UserError(`진척율은 0~100 사이 숫자여야 합니다: "${v}"`);
+  return n;
 }
 
 export async function createSchedule(db, input, by) {
@@ -208,23 +274,28 @@ export async function createSchedule(db, input, by) {
   const date = normDate(input.date);
   const time = normTime(input.time);
   const remind = normRemind(input.remind);
-  const done = input.done ? 1 : 0;
+  let status = normStatus(input.status) ?? (input.done ? 'done' : 'todo');
+  const progress = normProgress(input.progress) ?? 0;
+  if (status === 'todo' && progress > 0) status = 'doing';
+  const done = status === 'done' ? 1 : 0;
   const notifyAt = computeNotifyAt(date, time, remind);
   const ts = nowIso();
   const row = await db
     .prepare(
-      `INSERT INTO schedules (project_id, title, date, time, content, done, done_note, done_at, remind, notify_at, notified, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
+      `INSERT INTO schedules (project_id, title, date, time, content, done, done_note, done_at, remind, notify_at, notified, created_by, created_at, updated_at, status, progress)
+       VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
     )
     .bind(
-      project.id, title, date, time, cleanText(input.content), done, cleanText(input.done_note),
-      done ? ts : null, remind, notifyAt, notifiedFlag(notifyAt), by, ts, ts
+      project.id, title, date, time, cleanText(input.content), done,
+      done ? ts : null, remind, notifyAt, notifiedFlag(notifyAt), by, ts, ts, status, progress
     )
     .first();
+  const memo = cleanText(input.done_note ?? input.note).trim();
+  if (memo) await addNote(db, row.id, { kind: done ? 'done' : 'note', body: memo }, by);
   return getSchedule(db, row.id);
 }
 
-export async function updateSchedule(db, id, patch) {
+export async function updateSchedule(db, id, patch, by = 'web') {
   const s = await getSchedule(db, id);
   if (!s) throw new UserError(`일정을 찾을 수 없습니다: id ${id}`);
   const next = { ...s };
@@ -241,12 +312,17 @@ export async function updateSchedule(db, id, patch) {
   if (patch.time !== undefined) next.time = normTime(patch.time);
   if (patch.remind !== undefined) next.remind = normRemind(patch.remind);
   if (patch.content !== undefined) next.content = cleanText(patch.content);
-  if (patch.done_note !== undefined) next.done_note = cleanText(patch.done_note);
-  if (patch.done !== undefined) {
-    const d = patch.done ? 1 : 0;
-    if (d !== s.done) next.done_at = d ? nowIso() : null;
-    next.done = d;
+  const prog = normProgress(patch.progress);
+  if (prog !== undefined) next.progress = prog;
+  let st = normStatus(patch.status);
+  if (st === undefined && patch.done !== undefined) {
+    st = patch.done ? 'done' : s.status === 'done' ? (next.progress > 0 ? 'doing' : 'todo') : s.status;
   }
+  if (st !== undefined) next.status = st;
+  if (next.status === 'todo' && prog !== undefined && prog > 0) next.status = 'doing';
+  const d = next.status === 'done' ? 1 : 0;
+  if (d !== s.done) next.done_at = d ? nowIso() : null;
+  next.done = d;
   const timingChanged = next.date !== s.date || next.time !== s.time || next.remind !== s.remind;
   if (timingChanged) {
     next.notify_at = computeNotifyAt(next.date, next.time, next.remind);
@@ -254,13 +330,15 @@ export async function updateSchedule(db, id, patch) {
   }
   await db
     .prepare(
-      `UPDATE schedules SET project_id=?, title=?, date=?, time=?, content=?, done=?, done_note=?, done_at=?, remind=?, notify_at=?, notified=?, updated_at=? WHERE id=?`
+      `UPDATE schedules SET project_id=?, title=?, date=?, time=?, content=?, done=?, done_at=?, remind=?, notify_at=?, notified=?, updated_at=?, status=?, progress=? WHERE id=?`
     )
     .bind(
-      next.project_id, next.title, next.date, next.time, next.content, next.done, next.done_note,
-      next.done_at, next.remind, next.notify_at, next.notified, nowIso(), id
+      next.project_id, next.title, next.date, next.time, next.content, next.done,
+      next.done_at, next.remind, next.notify_at, next.notified, nowIso(), next.status, next.progress, id
     )
     .run();
+  const memo = cleanText(patch.done_note ?? patch.note).trim();
+  if (memo) await addNote(db, id, { kind: d && !s.done ? 'done' : 'note', body: memo }, by);
   return getSchedule(db, id);
 }
 
