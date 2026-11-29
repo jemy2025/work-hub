@@ -212,3 +212,19 @@ code.box {
   .grid-wrap { max-height: calc(100dvh - 170px); }
   .row.wrap-sm { flex-direction: column; gap: 0; }
 }
+
+/* 세부 일정 */
+.flabel { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; font-weight: 500; }
+.item-row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+.item-row .i-done { width: 18px; height: 18px; flex: none; }
+.item-row .i-time { width: 110px; flex: none; min-height: 34px; padding: 4px 6px; }
+.item-row .i-title { flex: 1; min-width: 0; min-height: 34px; padding: 4px 8px; }
+.prog { font-size: 11px; font-variant-numeric: tabular-nums; padding: 0 5px; border-radius: 999px; background: var(--surface); color: var(--muted); border: 1px solid var(--border); flex: none; font-weight: 500; }
+.prog.full { color: var(--ok); border-color: var(--ok); }
+.sublist { list-style: none; margin: 4px 0 2px; padding: 0 0 0 2px; }
+.sublist li { padding: 2px 0; border: 0; font-size: 14px; }
+.sublist .check { gap: 6px; }
+.sublist .check input { width: 16px; height: 16px; }
+.sublist .t { color: var(--muted); font-variant-numeric: tabular-nums; }
+.sublist .ttl-done { text-decoration: line-through; color: var(--muted); }
+@media (max-width: 640px) { .item-row .i-time { width: 92px; } }

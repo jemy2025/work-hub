@@ -129,9 +129,73 @@ export async function updateProject(db, id, patch, by) {
 // ---------- schedules ----------
 
 export async function getSchedule(db, id) {
-  return db
+  const s = await db
     .prepare('SELECT s.*, p.name AS project_name FROM schedules s JOIN projects p ON p.id = s.project_id WHERE s.id = ?')
     .bind(id)
+    .first();
+  if (s) await attachItems(db, [s]);
+  return s;
+}
+
+// ---------- schedule items (세부 일정: 체크리스트 + 선택 시간) ----------
+
+async function attachItems(db, schedules) {
+  const byId = new Map(schedules.map((s) => [s.id, s]));
+  for (const s of schedules) s.items = [];
+  const ids = [...byId.keys()];
+  for (let i = 0; i < ids.length; i += 90) {
+    const chunk = ids.slice(i, i + 90);
+    const { results } = await db
+      .prepare(`SELECT * FROM schedule_items WHERE schedule_id IN (${chunk.map(() => '?').join(',')}) ORDER BY sort_order, id`)
+      .bind(...chunk)
+      .all();
+    for (const it of results) byId.get(it.schedule_id)?.items.push(it);
+  }
+  return schedules;
+}
+
+export async function getItem(db, id) {
+  return db.prepare('SELECT * FROM schedule_items WHERE id = ?').bind(id).first();
+}
+
+export async function addItems(db, scheduleId, items) {
+  const s = await db.prepare('SELECT id FROM schedules WHERE id = ?').bind(scheduleId).first();
+  if (!s) throw new UserError(`일정을 찾을 수 없습니다: id ${scheduleId}`);
+  if (!Array.isArray(items) || !items.length) throw new UserError('세부 일정이 비어 있습니다.');
+  const max = await db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM schedule_items WHERE schedule_id = ?').bind(scheduleId).first();
+  let order = max?.m ?? 0;
+  // 모두 먼저 검사해서, 하나라도 틀리면 아무것도 저장하지 않는다.
+  const clean = items.map((it) => {
+    const title = cleanText(it?.title, 500).trim();
+    if (!title) throw new UserError('세부 일정 제목이 비어 있습니다.');
+    return { title, time: normTime(it?.time), done: it?.done ? 1 : 0 };
+  });
+  const out = [];
+  for (const it of clean) {
+    out.push(
+      await db
+        .prepare('INSERT INTO schedule_items (schedule_id, title, time, done, sort_order) VALUES (?, ?, ?, ?, ?) RETURNING *')
+        .bind(scheduleId, it.title, it.time, it.done, ++order)
+        .first()
+    );
+  }
+  return out;
+}
+
+export async function updateItem(db, id, patch) {
+  const it = await getItem(db, id);
+  if (!it) throw new UserError(`세부 일정을 찾을 수 없습니다: id ${id}`);
+  const next = { ...it };
+  if (patch.title !== undefined) {
+    next.title = cleanText(patch.title, 500).trim();
+    if (!next.title) throw new UserError('세부 일정 제목이 비어 있습니다.');
+  }
+  if (patch.time !== undefined) next.time = normTime(patch.time);
+  if (patch.done !== undefined) next.done = patch.done ? 1 : 0;
+  if (patch.sort_order !== undefined) next.sort_order = Number(patch.sort_order) || 0;
+  return db
+    .prepare('UPDATE schedule_items SET title = ?, time = ?, done = ?, sort_order = ? WHERE id = ? RETURNING *')
+    .bind(next.title, next.time, next.done, next.sort_order, id)
     .first();
 }
 
@@ -210,7 +274,7 @@ export async function listSchedules(db, { from, to, project_id, include_done = t
     ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
     ORDER BY s.date, (s.time IS NULL), s.time, s.id LIMIT 2000`;
   const { results } = await db.prepare(sql).bind(...vals).all();
-  return results;
+  return attachItems(db, results);
 }
 
 // ---------- push ----------

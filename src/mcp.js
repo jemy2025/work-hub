@@ -3,7 +3,7 @@
 // add/list/update/complete schedules. Not allowed: delete, accounts.
 import {
   UserError, listProjects, createProject, updateProject, createSchedule, updateSchedule,
-  listSchedules, getSchedule, todayKst, nowKstTime, REMIND_LABELS,
+  listSchedules, getSchedule, todayKst, nowKstTime, REMIND_LABELS, addItems, updateItem,
 } from './shared.js';
 
 const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -24,6 +24,16 @@ const remindArg = {
   type: 'string',
   enum: ['at', '10m', '1h', '1d'],
   description: '알림 시점: at=정각(기본), 10m=10분 전, 1h=1시간 전, 1d=하루 전. 시간이 없는 일정은 그날 오전 9시를 기준으로 계산합니다.',
+};
+
+const itemsArg = {
+  type: 'array',
+  description: '세부 일정(체크리스트) 목록. 각 항목은 제목과 선택 시간(HH:MM, KST)',
+  items: {
+    type: 'object',
+    properties: { title: { type: 'string', description: '세부 일정 제목' }, time: { type: 'string', description: 'HH:MM (선택)' } },
+    required: ['title'],
+  },
 };
 
 const TOOLS = [
@@ -91,6 +101,7 @@ const TOOLS = [
         time: { type: 'string', description: '시간 HH:MM (KST, 24시간제). 생략 가능' },
         content: { type: 'string', description: '일정 내용' },
         remind: remindArg,
+        items: itemsArg,
       },
       required: ['project', 'title', 'date'],
     },
@@ -126,6 +137,29 @@ const TOOLS = [
       required: ['schedule_id', 'done_note'],
     },
   },
+  {
+    name: 'add_schedule_items',
+    description: '기존 일정에 세부 일정(체크리스트 항목)을 추가합니다. 항목마다 시간을 적을 수 있습니다.',
+    inputSchema: {
+      type: 'object',
+      properties: { schedule_id: { type: 'integer', description: '일정 id' }, items: itemsArg },
+      required: ['schedule_id', 'items'],
+    },
+  },
+  {
+    name: 'update_schedule_item',
+    description: '세부 일정 하나를 수정하거나 완료 체크합니다. 넘긴 항목만 바뀝니다. time에 빈 문자열을 넘기면 시간을 지웁니다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        item_id: { type: 'integer', description: '세부 일정 id' },
+        title: { type: 'string' },
+        time: { type: 'string', description: 'HH:MM 또는 빈 문자열' },
+        done: { type: 'boolean', description: '완료 여부' },
+      },
+      required: ['item_id'],
+    },
+  },
 ];
 
 function addDays(date, n) {
@@ -145,6 +179,7 @@ function fmtSchedule(s) {
     done: !!s.done,
     done_note: s.done_note,
     remind: REMIND_LABELS[s.remind],
+    items: (s.items || []).map((it) => ({ id: it.id, title: it.title, time: it.time, done: !!it.done })),
   };
 }
 
@@ -244,6 +279,10 @@ async function callTool(db, name, a = {}) {
         { project_id: p.id, title: a.title, date: a.date, time: a.time, content: a.content, remind: a.remind },
         BY
       );
+      if (Array.isArray(a.items) && a.items.length) {
+        await addItems(db, s.id, a.items);
+        return { created: fmtSchedule(await getSchedule(db, s.id)) };
+      }
       return { created: fmtSchedule(s) };
     }
     case 'update_schedule': {
@@ -260,6 +299,18 @@ async function callTool(db, name, a = {}) {
       if (!Number.isInteger(a.schedule_id)) throw new UserError('schedule_id(정수)가 필요합니다.');
       const s = await updateSchedule(db, a.schedule_id, { done: true, done_note: a.done_note ?? '' });
       return { completed: fmtSchedule(s) };
+    }
+    case 'add_schedule_items': {
+      if (!Number.isInteger(a.schedule_id)) throw new UserError('schedule_id(정수)가 필요합니다.');
+      await addItems(db, a.schedule_id, a.items);
+      return { updated: fmtSchedule(await getSchedule(db, a.schedule_id)) };
+    }
+    case 'update_schedule_item': {
+      if (!Number.isInteger(a.item_id)) throw new UserError('item_id(정수)가 필요합니다.');
+      const patch = {};
+      for (const f of ['title', 'time', 'done']) if (a[f] !== undefined) patch[f] = a[f];
+      const it = await updateItem(db, a.item_id, patch);
+      return { updated: fmtSchedule(await getSchedule(db, it.schedule_id)) };
     }
     default:
       throw new UserError(`알 수 없는 도구: ${name}`);

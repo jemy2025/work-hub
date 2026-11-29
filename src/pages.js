@@ -1,7 +1,7 @@
 // HTTP handler: JSON API, MCP endpoint, embedded static files.
 import {
   UserError, listProjects, getProject, createProject, updateProject, createSchedule, updateSchedule,
-  listSchedules, getSchedule, sendPushToAll, nowIso,
+  listSchedules, getSchedule, sendPushToAll, nowIso, addItems, updateItem,
 } from './shared.js';
 import {
   hashPassword, verifyPassword, getSetting, setSetting, createSession, destroySession, isLoggedIn,
@@ -133,6 +133,20 @@ async function api(req, env, url) {
     if (m === 'PATCH') return json(await updateSchedule(db, sid, await body(req)));
     if (m === 'DELETE') {
       await db.prepare('DELETE FROM schedules WHERE id = ?').bind(sid).run();
+      return json({ ok: true });
+    }
+  }
+
+  // schedule items (세부 일정)
+  if ((mm = path.match(/^\/schedules\/(\d+)\/items$/)) && m === 'POST') {
+    const b = await body(req);
+    return json(await addItems(db, id(mm[1]), Array.isArray(b.items) ? b.items : [b]));
+  }
+  if ((mm = path.match(/^\/items\/(\d+)$/))) {
+    const iid = id(mm[1]);
+    if (m === 'PATCH') return json(await updateItem(db, iid, await body(req)));
+    if (m === 'DELETE') {
+      await db.prepare('DELETE FROM schedule_items WHERE id = ?').bind(iid).run();
       return json({ ok: true });
     }
   }

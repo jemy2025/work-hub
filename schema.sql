@@ -71,3 +71,15 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+-- 세부 일정 (일정 안의 체크리스트, 시간은 선택)
+CREATE TABLE IF NOT EXISTS schedule_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  schedule_id INTEGER NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  time TEXT,                     -- HH:MM (선택)
+  done INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_items_schedule ON schedule_items(schedule_id, sort_order);
