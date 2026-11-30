@@ -16,7 +16,8 @@ const REMIND = [
 ];
 const REMIND_LABEL = Object.fromEntries(REMIND);
 const DOW = ['일', '월', '화', '수', '목', '금', '토'];
-const PCOLORS = ['#3b5bdb', '#0ca678', '#f08c00', '#ae3ec9', '#e03131', '#1098ad'];
+// 차분한 톤 (원색 대신)
+const PCOLORS = ['#6b7fa8', '#6f9580', '#a8916a', '#8f7f9c', '#a07a72', '#6a9096'];
 const BY_LABEL = { web: '직접', claude: 'Claude' };
 
 // ---------- utils ----------
@@ -714,9 +715,9 @@ async function renderGrid() {
         const toggle = (p.categories || []).length
           ? `<button class="view-toggle" data-merge="${p.id}" title="${hasCats ? '한 칸에 카테고리 소제목으로 모아 봅니다' : '카테고리별 칸으로 나눠 봅니다'}">${hasCats ? '모아 보기' : '넓게 보기'}</button>`
           : '';
-        return `<th class="proj-th ${hasCats ? 'has-cats' : ''}" data-pid="${p.id}" style="--pc:${PCOLORS[i % PCOLORS.length]}" ${hasCats ? `colspan="${span(p)}"` : twoRows ? 'rowspan="2"' : ''}><div class="ph-wrap"><a class="ph" href="#/project/${p.id}" title="${esc(p.name)}"><span class="dot c${i % 6}"></span><span class="pn">${esc(p.name)}</span><span class="pc">${openCount[p.id] || 0}</span></a>${toggle}</div></th>`;
+        return `<th class="proj-th ${hasCats ? 'has-cats' : ''} ${projects.indexOf(p) % 2 ? 'alt' : ''}" data-pid="${p.id}" style="--pc:${PCOLORS[i % PCOLORS.length]}" ${hasCats ? `colspan="${span(p)}"` : twoRows ? 'rowspan="2"' : ''}><div class="ph-wrap"><a class="ph" href="#/project/${p.id}" title="${esc(p.name)}"><span class="dot c${i % 6}"></span><span class="pn">${esc(p.name)}</span><span class="pc">${openCount[p.id] || 0}</span></a>${toggle}</div></th>`;
       })
-      .join('')}</tr>${twoRows ? `<tr class="cat-row">${cols.filter((c) => c.label).map((c) => `<th class="cat-th ${cols.find((x) => x.p.id === c.p.id) === c ? 'p-start' : ''}" style="--pc:${PCOLORS[c.pi % PCOLORS.length]}"><span>${esc(c.label)}</span></th>`).join('')}</tr>` : ''}</thead>
+      .join('')}</tr>${twoRows ? `<tr class="cat-row">${cols.filter((c) => c.label).map((c) => `<th class="cat-th ${cols.find((x) => x.p.id === c.p.id) === c ? 'p-start' : ''} ${projects.indexOf(c.p) % 2 ? 'alt' : ''}" style="--pc:${PCOLORS[c.pi % PCOLORS.length]}"><span>${esc(c.label)}</span></th>`).join('')}</tr>` : ''}</thead>
     <tbody>${days
       .map((d) => {
         const w = dow(d);
@@ -730,7 +731,7 @@ async function renderGrid() {
             const done = list.filter((s) => s.done);
             const expanded = state.openDone.has(key);
             const draw = (arr) => (c.merged ? groupByCategory(arr, c.p, (x) => scheduleCard(x, today)) : arr.map((x) => scheduleCard(x, today)).join(''));
-            return `<td class="cell ${c.label ? 'cat-cell' : ''} ${c.merged ? 'merged-cell' : ''} ${cols.find((x) => x.p.id === c.p.id) === c ? 'p-start' : ''}" data-p="${c.p.id}" data-c="${c.cat ? c.cat.id : ''}" data-d="${d}" style="--pc:${PCOLORS[c.pi % PCOLORS.length]}">${draw(open)}${
+            return `<td class="cell ${c.label ? 'cat-cell' : ''} ${c.merged ? 'merged-cell' : ''} ${cols.find((x) => x.p.id === c.p.id) === c ? 'p-start' : ''} ${projects.indexOf(c.p) % 2 ? 'alt' : ''}" data-p="${c.p.id}" data-c="${c.cat ? c.cat.id : ''}" data-d="${d}" style="--pc:${PCOLORS[c.pi % PCOLORS.length]}">${draw(open)}${
               done.length
                 ? `<button class="done-toggle" data-key="${key}">${expanded ? '▾' : '▸'} 완료 ${done.length}개</button>${expanded ? `<div class="done-list">${draw(done)}</div>` : ''}`
                 : ''
