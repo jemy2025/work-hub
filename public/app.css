@@ -600,3 +600,30 @@ main.mini { padding: 10px 10px 16px; }
 .pchip { border-color: color-mix(in srgb, var(--pc, var(--border)) 60%, var(--border)); background: color-mix(in srgb, var(--pc, var(--surface)) 22%, var(--surface)); }
 .pchip:hover { background: color-mix(in srgb, var(--pc, var(--surface)) 32%, var(--surface)); }
 .pchip.settings { background: var(--surface); border-color: var(--border); }
+
+/* ===== 사용자가 고른 프로젝트 바탕색 (짙은 색 기준) ===== */
+/* 밝은 화면: 은은하게 */
+.grid td.cell, .grid td.cell.alt { background-image: linear-gradient(color-mix(in srgb, var(--pc) 14%, transparent), color-mix(in srgb, var(--pc) 14%, transparent)) !important; }
+.grid thead th.proj-th, .grid thead th.proj-th.alt { background-image: linear-gradient(color-mix(in srgb, var(--pc) 28%, transparent), color-mix(in srgb, var(--pc) 28%, transparent)) !important; }
+.grid thead th.cat-th, .grid thead th.cat-th.alt { background-image: linear-gradient(color-mix(in srgb, var(--pc) 20%, transparent), color-mix(in srgb, var(--pc) 20%, transparent)) !important; }
+/* 검은 화면: 고른 색이 칸 바탕에 확실히 */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .grid td.cell, :root:not([data-theme="light"]) .grid td.cell.alt { background-image: linear-gradient(color-mix(in srgb, var(--pc) 58%, transparent), color-mix(in srgb, var(--pc) 58%, transparent)) !important; }
+  :root:not([data-theme="light"]) .grid thead th.proj-th, :root:not([data-theme="light"]) .grid thead th.proj-th.alt { background-image: linear-gradient(var(--pc), var(--pc)) !important; box-shadow: none; }
+  :root:not([data-theme="light"]) .grid thead th.cat-th, :root:not([data-theme="light"]) .grid thead th.cat-th.alt { background-image: linear-gradient(color-mix(in srgb, var(--pc) 80%, transparent), color-mix(in srgb, var(--pc) 80%, transparent)) !important; }
+  :root:not([data-theme="light"]) .grid td.p-start, :root:not([data-theme="light"]) .grid th.p-start, :root:not([data-theme="light"]) .grid thead th.proj-th { border-left: 2px solid #0e1014; }
+  :root:not([data-theme="light"]) .sc::before, :root:not([data-theme="light"]) .mi::before,
+  :root:not([data-theme="light"]) .grid thead th.cat-th span::before, :root:not([data-theme="light"]) .sub-h::before { background: color-mix(in srgb, var(--pc) 45%, #ffffff); }
+  :root:not([data-theme="light"]) .pchip { background: color-mix(in srgb, var(--pc) 80%, var(--surface)); border-color: color-mix(in srgb, var(--pc) 60%, #ffffff 10%); color: #eef0f4; }
+  :root:not([data-theme="light"]) .pchip.settings { background: var(--surface); border-color: var(--border); color: var(--muted); }
+  :root:not([data-theme="light"]) .ph .pc, :root:not([data-theme="light"]) .grid thead .view-toggle { background: rgba(0,0,0,.25); color: #e6e8ec; border-color: rgba(255,255,255,.15); }
+  :root:not([data-theme="light"]) .grid thead .ph { color: #f2f4f8; }
+  :root:not([data-theme="light"]) .grid tr.weekend td.cell { background-color: transparent; }
+}
+/* 색 고르기 */
+.vis-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.swatches { display: inline-flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+.sw { width: 22px; height: 22px; border-radius: 6px; border: 2px solid transparent; cursor: pointer; padding: 0; box-shadow: inset 0 0 0 1px rgba(255,255,255,.15); }
+.sw.on { border-color: var(--text); }
+.sw.custom { position: relative; display: inline-grid; place-content: center; background: var(--surface-2); color: var(--muted); font-size: 13px; font-weight: 700; overflow: hidden; }
+.sw.custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; border: 0; padding: 0; }

@@ -154,6 +154,12 @@ export async function updateProject(db, id, patch, by) {
     sets.push('name = ?');
     vals.push(name);
   }
+  if (patch.color !== undefined) {
+    const c = String(patch.color || '').trim();
+    if (c && !/^#[0-9a-fA-F]{6}$/.test(c)) throw new UserError('색 값이 올바르지 않습니다 (#RRGGBB).');
+    sets.push('color = ?');
+    vals.push(c || null);
+  }
   let handoffChanged = false;
   for (const f of HANDOFF_FIELDS) {
     if (patch[f] !== undefined) {

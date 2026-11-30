@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS projects (
   next_steps TEXT NOT NULL DEFAULT '',
   decisions TEXT NOT NULL DEFAULT '',
   current_chat_link TEXT NOT NULL DEFAULT '',
+  color TEXT,                    -- 사용자가 고른 프로젝트 바탕색 (#RRGGBB, 없으면 기본색)
   handoff_updated_at TEXT,
   handoff_updated_by TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))

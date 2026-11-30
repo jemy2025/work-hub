@@ -16,8 +16,19 @@ const REMIND = [
 ];
 const REMIND_LABEL = Object.fromEntries(REMIND);
 const DOW = ['일', '월', '화', '수', '목', '금', '토'];
-// 차분한 톤 (원색 대신)
-const PCOLORS = ['#6b7fa8', '#6f9580', '#a8916a', '#8f7f9c', '#a07a72', '#6a9096'];
+// 검은 화면에서 잘 보이는 짙은 색 (프로젝트 바탕색 기본값 · 고를 수 있는 색)
+const PCOLORS = ['#2b3a67', '#2d4a3e', '#4a3b2a', '#4a2f4f', '#24494f', '#474a2c'];
+const COLOR_CHOICES = [
+  ['#2b3a67', '남색'], ['#2d4a3e', '짙은 초록'], ['#4a3b2a', '고동색'], ['#4a2f4f', '자주'], ['#24494f', '청록'],
+  ['#474a2c', '올리브'], ['#3a414d', '슬레이트'], ['#4d2b33', '와인'], ['#3f3f3f', '회색'],
+];
+// 프로젝트 색: 사용자가 고른 색, 없으면 순서대로 기본색
+function projectColor(p, all) {
+  if (p?.color) return p.color;
+  const list = all || state.projects || [];
+  const i = Math.max(0, list.findIndex((x) => x.id === p?.id));
+  return PCOLORS[i % PCOLORS.length];
+}
 const BY_LABEL = { web: '직접', claude: 'Claude' };
 
 // ---------- utils ----------
@@ -562,9 +573,11 @@ function viewSettingsModal(all, onSaved) {
   const v = viewPrefs();
   openModal(
     `<h3>보기 설정</h3>
-     <p class="meta" style="margin-top:-8px">체크한 것만 일정표와 미니 보기에 보입니다. 이 기기에서만 기억합니다.</p>
+     <p class="meta" style="margin-top:-8px">체크한 것만 일정표와 미니 보기에 보입니다(이 기기에서만 기억). 오른쪽 색을 누르면 그 프로젝트의 바탕색이 바뀝니다(모든 기기에 저장).</p>
      <form id="vf"><ul class="vis-list">${all.map((p, i) => `<li>
-        <label class="check vis-p"><input type="checkbox" data-vp="${p.id}" ${v.p.includes(p.id) ? '' : 'checked'}><span class="dot" style="background:${PCOLORS[i % PCOLORS.length]}"></span><b>${esc(p.name)}</b></label>
+        <div class="vis-row"><label class="check vis-p"><input type="checkbox" data-vp="${p.id}" ${v.p.includes(p.id) ? '' : 'checked'}><span class="dot" style="background:${projectColor(p, all)}"></span><b>${esc(p.name)}</b></label>
+        <span class="spacer"></span>
+        <span class="swatches" data-for="${p.id}">${COLOR_CHOICES.map(([c, n]) => `<button type="button" class="sw ${projectColor(p, all).toLowerCase() === c ? 'on' : ''}" data-color="${c}" title="${n}" aria-label="${n}" style="background:${c}"></button>`).join('')}<label class="sw custom" title="직접 고르기"><input type="color" value="${projectColor(p, all)}" data-custom="${p.id}">＋</label></span></div>
         ${(p.categories || []).length ? `<div class="vis-cats">${p.categories.map((c) => `<label class="check"><input type="checkbox" data-vc="${c.id}" data-of="${p.id}" ${v.c.includes(c.id) ? '' : 'checked'}>${esc(c.name)}</label>`).join('')}</div>` : ''}
       </li>`).join('')}</ul>
      <div class="foot"><button type="button" class="btn" id="vall">모두 보기</button><span class="spacer"></span><button type="button" class="btn" id="cancel">취소</button><button class="btn primary">적용</button></div></form>`,
@@ -575,6 +588,20 @@ function viewSettingsModal(all, onSaved) {
       const sync = () => m.querySelectorAll('[data-vc]').forEach((x) => (x.disabled = !m.querySelector(`[data-vp="${x.dataset.of}"]`).checked));
       m.querySelectorAll('[data-vp]').forEach((x) => (x.onchange = sync));
       sync();
+      // 색 고르기: 누르는 즉시 저장 (PC·휴대폰 같은 색)
+      const setColor = async (pid, color) => {
+        await run(() => api('PATCH', `/projects/${pid}`, { color }));
+        const pr = all.find((x) => x.id === pid);
+        if (pr) pr.color = color;
+        const box = m.querySelector(`.swatches[data-for="${pid}"]`);
+        box.querySelectorAll('.sw').forEach((b) => b.classList.toggle('on', b.dataset.color === color));
+        box.closest('li').querySelector('.dot').style.background = color;
+        changedColor = true;
+      };
+      let changedColor = false;
+      m.querySelectorAll('.sw[data-color]').forEach((b) => (b.onclick = () => setColor(Number(b.closest('.swatches').dataset.for), b.dataset.color)));
+      m.querySelectorAll('input[data-custom]').forEach((inp) => (inp.onchange = () => setColor(Number(inp.dataset.custom), inp.value)));
+      m.querySelector('#cancel').onclick = () => { closeModal(); if (changedColor) onSaved?.(); };
       m.querySelector('#vf').onsubmit = (e) => {
         e.preventDefault();
         saveViewPrefs({
@@ -669,7 +696,7 @@ async function renderGrid() {
   const overdueAll = allOverdue.filter(keepS);
   const todayOpen = allToday.filter(keepS);
   const hiddenCount = allProjects.length - projects.length + viewPrefs().c.length;
-  const pColor = (p) => PCOLORS[allProjects.findIndex((x) => x.id === p.id) % PCOLORS.length];
+  const pColor = (p) => projectColor(p, allProjects);
   const nav = main.querySelector('#projnav');
   nav.innerHTML = `${projects.map((p) => `<button class="pchip" data-jump="${p.id}" style="--pc:${pColor(p)}"><span class="dot" style="background:${pColor(p)}"></span>${esc(p.name)}</button>`).join('')}
     <button class="pchip settings" id="viewset">⚙ 보기 설정${hiddenCount ? ` <span class="hid">숨김 ${hiddenCount}</span>` : ''}</button>`;
@@ -690,10 +717,11 @@ async function renderGrid() {
   const cols = [];
   projects.forEach((p) => {
     const pi = allProjects.findIndex((x) => x.id === p.id);
+    const pc = projectColor(p, allProjects);
     const cats = p.categories || [];
-    if (!cats.length || catMerged(p.id)) return cols.push({ p, pi, ck: 'all', cat: null, label: null, merged: cats.length > 0 });
-    for (const c of cats) cols.push({ p, pi, ck: String(c.id), cat: c, label: c.name });
-    if (schedules.some((s) => s.project_id === p.id && !s.category_id)) cols.push({ p, pi, ck: 'none', cat: null, label: '기타' });
+    if (!cats.length || catMerged(p.id)) return cols.push({ p, pi, pc, ck: 'all', cat: null, label: null, merged: cats.length > 0 });
+    for (const c of cats) cols.push({ p, pi, pc, ck: String(c.id), cat: c, label: c.name });
+    if (schedules.some((s) => s.project_id === p.id && !s.category_id)) cols.push({ p, pi, pc, ck: 'none', cat: null, label: '기타' });
   });
   const split = (p) => (p.categories || []).length && !catMerged(p.id);
   const colKey = (s, p) => (split(p) ? (s.category_id ? String(s.category_id) : 'none') : 'all');
@@ -711,13 +739,14 @@ async function renderGrid() {
     <thead><tr><th class="corner" ${twoRows ? 'rowspan="2"' : ''}></th>${projects
       .map((p) => {
         const i = allProjects.findIndex((x) => x.id === p.id);
+        const pc = projectColor(p, allProjects);
         const hasCats = split(p);
         const toggle = (p.categories || []).length
           ? `<button class="view-toggle" data-merge="${p.id}" title="${hasCats ? '한 칸에 카테고리 소제목으로 모아 봅니다' : '카테고리별 칸으로 나눠 봅니다'}">${hasCats ? '모아 보기' : '넓게 보기'}</button>`
           : '';
-        return `<th class="proj-th ${hasCats ? 'has-cats' : ''} ${projects.indexOf(p) % 2 ? 'alt' : ''}" data-pid="${p.id}" style="--pc:${PCOLORS[i % PCOLORS.length]}" ${hasCats ? `colspan="${span(p)}"` : twoRows ? 'rowspan="2"' : ''}><div class="ph-wrap"><a class="ph" href="#/project/${p.id}" title="${esc(p.name)}"><span class="dot c${i % 6}"></span><span class="pn">${esc(p.name)}</span><span class="pc">${openCount[p.id] || 0}</span></a>${toggle}</div></th>`;
+        return `<th class="proj-th ${hasCats ? 'has-cats' : ''} ${projects.indexOf(p) % 2 ? 'alt' : ''}" data-pid="${p.id}" style="--pc:${pc}" ${hasCats ? `colspan="${span(p)}"` : twoRows ? 'rowspan="2"' : ''}><div class="ph-wrap"><a class="ph" href="#/project/${p.id}" title="${esc(p.name)}"><span class="dot" style="background:${pc}"></span><span class="pn">${esc(p.name)}</span><span class="pc">${openCount[p.id] || 0}</span></a>${toggle}</div></th>`;
       })
-      .join('')}</tr>${twoRows ? `<tr class="cat-row">${cols.filter((c) => c.label).map((c) => `<th class="cat-th ${cols.find((x) => x.p.id === c.p.id) === c ? 'p-start' : ''} ${projects.indexOf(c.p) % 2 ? 'alt' : ''}" style="--pc:${PCOLORS[c.pi % PCOLORS.length]}"><span>${esc(c.label)}</span></th>`).join('')}</tr>` : ''}</thead>
+      .join('')}</tr>${twoRows ? `<tr class="cat-row">${cols.filter((c) => c.label).map((c) => `<th class="cat-th ${cols.find((x) => x.p.id === c.p.id) === c ? 'p-start' : ''} ${projects.indexOf(c.p) % 2 ? 'alt' : ''}" style="--pc:${c.pc}"><span>${esc(c.label)}</span></th>`).join('')}</tr>` : ''}</thead>
     <tbody>${days
       .map((d) => {
         const w = dow(d);
@@ -731,7 +760,7 @@ async function renderGrid() {
             const done = list.filter((s) => s.done);
             const expanded = state.openDone.has(key);
             const draw = (arr) => (c.merged ? groupByCategory(arr, c.p, (x) => scheduleCard(x, today)) : arr.map((x) => scheduleCard(x, today)).join(''));
-            return `<td class="cell ${c.label ? 'cat-cell' : ''} ${c.merged ? 'merged-cell' : ''} ${cols.find((x) => x.p.id === c.p.id) === c ? 'p-start' : ''} ${projects.indexOf(c.p) % 2 ? 'alt' : ''}" data-p="${c.p.id}" data-c="${c.cat ? c.cat.id : ''}" data-d="${d}" style="--pc:${PCOLORS[c.pi % PCOLORS.length]}">${draw(open)}${
+            return `<td class="cell ${c.label ? 'cat-cell' : ''} ${c.merged ? 'merged-cell' : ''} ${cols.find((x) => x.p.id === c.p.id) === c ? 'p-start' : ''} ${projects.indexOf(c.p) % 2 ? 'alt' : ''}" data-p="${c.p.id}" data-c="${c.cat ? c.cat.id : ''}" data-d="${d}" style="--pc:${c.pc}">${draw(open)}${
               done.length
                 ? `<button class="done-toggle" data-key="${key}">${expanded ? '▾' : '▸'} 완료 ${done.length}개</button>${expanded ? `<div class="done-list">${draw(done)}</div>` : ''}`
                 : ''
@@ -1065,8 +1094,8 @@ function setMiniFold(pid, collapsed) {
   try { localStorage.setItem('wh_mini_fold', JSON.stringify(prefs)); } catch {}
 }
 
-function miniItemHtml(s, pi) {
-  return `<div class="mi ${s.done ? 'is-done' : s.status === 'doing' ? 'is-doing' : ''}" data-s="${s.id}" style="--pc:${PCOLORS[pi % PCOLORS.length]}">
+function miniItemHtml(s, pcol) {
+  return `<div class="mi ${s.done ? 'is-done' : s.status === 'doing' ? 'is-doing' : ''}" data-s="${s.id}" style="--pc:${pcol}">
       <input type="checkbox" class="cb" ${s.done ? 'checked' : ''} aria-label="완료">
       <div class="mi-body">
         <div class="mi-title">${s.time ? `<b>${s.time}</b> ` : ''}${esc(s.title)}</div>
@@ -1108,6 +1137,7 @@ function miniHtml({ today, projects, todays, overdue, allProjects }, { pip = fal
     </div>
     ${projects.map((p) => {
       const pi = (allProjects || projects).findIndex((x) => x.id === p.id);
+      const pcol = projectColor(p, allProjects || projects);
       const list = byP[p.id] || [];
       const open = list.filter((s) => !s.done);
       const done = list.filter((s) => s.done);
@@ -1116,12 +1146,12 @@ function miniHtml({ today, projects, todays, overdue, allProjects }, { pip = fal
       const summary = open.length ? `남은 ${open.length}` : done.length ? `✓ 모두 완료 ${done.length}` : '일정 없음';
       return `<section class="mini-proj ${collapsed ? 'is-collapsed' : ''}">
         <div class="ph mini-ph" data-fold="${p.id}" role="button" tabindex="0" aria-expanded="${!collapsed}" title="${collapsed ? '펼치기' : '접기'}">
-          <span class="fold">${collapsed ? '▸' : '▾'}</span><span class="dot" style="background:${PCOLORS[pi % PCOLORS.length]}"></span><span class="pn">${esc(p.name)}</span>
+          <span class="fold">${collapsed ? '▸' : '▾'}</span><span class="dot" style="background:${pcol}"></span><span class="pn">${esc(p.name)}</span>
           <span class="pc ${!open.length && done.length ? 'all-done' : ''}">${collapsed ? summary : open.length}</span>
           ${pip ? '' : `<a class="goto" href="#/project/${p.id}" title="프로젝트 화면 열기" aria-label="프로젝트 화면 열기">↗</a>`}
         </div>
-        ${collapsed ? '' : `${groupByCategory(open, p, (s) => miniItemHtml(s, pi)) || (done.length ? '' : '<div class="mini-empty">오늘 일정 없음</div>')}
-        ${done.length ? `<button class="done-toggle" data-p="${p.id}">${exp ? '▾' : '▸'} 완료 ${done.length}개</button>${exp ? groupByCategory(done, p, (s) => miniItemHtml(s, pi)) : ''}` : ''}`}
+        ${collapsed ? '' : `${groupByCategory(open, p, (s) => miniItemHtml(s, pcol)) || (done.length ? '' : '<div class="mini-empty">오늘 일정 없음</div>')}
+        ${done.length ? `<button class="done-toggle" data-p="${p.id}">${exp ? '▾' : '▸'} 완료 ${done.length}개</button>${exp ? groupByCategory(done, p, (s) => miniItemHtml(s, pcol)) : ''}` : ''}`}
       </section>`;
     }).join('') || '<div class="card">아직 프로젝트가 없습니다.</div>'}
     ${pip ? '<div class="mini-foot"><span class="meta">1분마다 자동 새로고침</span></div>' : '<div class="mini-foot"><a href="#/" id="fullGrid">전체 일정표 보기</a> · <span class="meta">1분마다 자동 새로고침</span></div>'}`;
