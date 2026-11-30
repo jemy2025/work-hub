@@ -3,7 +3,7 @@
 // add/list/update/complete schedules. Not allowed: delete, accounts.
 import {
   UserError, listProjects, createProject, updateProject, createSchedule, updateSchedule,
-  listSchedules, getSchedule, todayKst, nowKstTime, REMIND_LABELS, addItems, updateItem, trashSchedule, addNote, carryOver, STATUS,
+  listSchedules, getSchedule, todayKst, nowKstTime, REMIND_LABELS, addItems, updateItem, trashSchedule, addNote, carryOver, STATUS, createCategory,
 } from './shared.js';
 
 const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -12,6 +12,7 @@ const BY = 'claude';
 const INSTRUCTIONS = `이 서버는 사용자의 개인 일정·프로젝트 관리 시스템(Work Hub)입니다.
 - 프로젝트 작업을 시작하기 전에 반드시 get_project_briefing으로 그 프로젝트의 인수인계 카드와 일정을 먼저 읽고, 특히 "결정 사항 / 하지 말 것"을 지키세요. 이미 끝난 일을 다시 하지 마세요.
 - 작업을 마치거나 중요한 진전이 있으면 update_handoff로 현재 상태와 다음 할 일을 갱신하세요. 지금 대화 링크를 알고 있다면 current_chat_link도 갱신하세요.
+- 프로젝트 안에 카테고리(예: 카페24, Shopify)가 있으면 일정에 category를 지정하세요. 제목 앞에 [카테고리]를 붙이지 마세요.
 - 일정은 할 일 → 진행 중 → 완료 상태와 진척율(%)이 있습니다. 진행하면서 update_schedule로 상태·진척율을 바꾸고, add_schedule_note로 진행 메모를 남기세요.
 - 그날 다 못 끝낸 일정은 carry_over_schedule로 다른 날짜로 넘기세요. 끝낸 일정은 complete_schedule로 완료 처리하고 무엇을 했는지 기록하세요.
 - 날짜와 시간은 모두 한국 시간(KST) 기준입니다. 날짜는 YYYY-MM-DD, 시간은 HH:MM(24시간제)입니다.
@@ -51,6 +52,15 @@ const TOOLS = [
       type: 'object',
       properties: { name: { type: 'string', description: '프로젝트 이름' } },
       required: ['name'],
+    },
+  },
+  {
+    name: 'create_category',
+    description: '프로젝트 안에 카테고리(세부 갈래)를 만듭니다. 예: 코레비 프로젝트의 카페24, Shopify, 안드로이드, 애플. 일정표에서 프로젝트 칸이 카테고리별로 나뉩니다.',
+    inputSchema: {
+      type: 'object',
+      properties: { project: projectArg, name: { type: 'string', description: '카테고리 이름' } },
+      required: ['project', 'name'],
     },
   },
   {
@@ -102,6 +112,7 @@ const TOOLS = [
         time: { type: 'string', description: '시간 HH:MM (KST, 24시간제). 생략 가능' },
         content: { type: 'string', description: '일정 내용' },
         remind: remindArg,
+        category: { type: 'string', description: '프로젝트 안의 카테고리 이름 (예: 카페24). 없으면 생략. 목록은 list_projects로 확인' },
         status: { type: 'string', enum: ['todo', 'doing', 'done'], description: '상태 (기본 todo=할 일)' },
         progress: { type: 'integer', minimum: 0, maximum: 100, description: '진척율(%) (선택)' },
         items: itemsArg,
@@ -117,6 +128,7 @@ const TOOLS = [
       properties: {
         schedule_id: { type: 'integer', description: '일정 id' },
         project: { ...projectArg, description: '다른 프로젝트로 옮길 때만' },
+        category: { type: 'string', description: '카테고리 이름. 빈 문자열이면 카테고리를 뺍니다.' },
         title: { type: 'string' },
         date: { type: 'string', description: 'YYYY-MM-DD' },
         time: { type: 'string', description: 'HH:MM 또는 빈 문자열' },
@@ -211,6 +223,7 @@ function fmtSchedule(s) {
   return {
     id: s.id,
     project: s.project_name,
+    category: s.category_name || null,
     title: s.title,
     date: s.date,
     time: s.time,
@@ -246,6 +259,18 @@ async function resolveProject(db, ref) {
   return found;
 }
 
+async function resolveCategory(db, project, ref) {
+  if (ref === undefined) return undefined;
+  if (ref === null || String(ref).trim() === '') return null;
+  const name = String(ref).trim();
+  const found = (project.categories || []).find((c) => c.name.toLowerCase() === name.toLowerCase() || String(c.id) === name);
+  if (!found) {
+    const names = (project.categories || []).map((c) => c.name).join(', ') || '없음';
+    throw new UserError(`"${project.name}" 프로젝트에 "${name}" 카테고리가 없습니다. 지금 카테고리: ${names}. 새로 만들려면 create_category를 쓰세요.`);
+  }
+  return found.id;
+}
+
 async function callTool(db, name, a = {}) {
   const today = todayKst();
   switch (name) {
@@ -260,6 +285,7 @@ async function callTool(db, name, a = {}) {
         projects: projects.map((p) => ({
           id: p.id,
           name: p.name,
+          categories: (p.categories || []).map((c) => c.name),
           open_schedules: open[p.id] || 0,
           handoff_updated_at: p.handoff_updated_at,
         })),
@@ -268,6 +294,11 @@ async function callTool(db, name, a = {}) {
     case 'create_project': {
       const p = await createProject(db, a.name);
       return { created: { id: p.id, name: p.name } };
+    }
+    case 'create_category': {
+      const p = await resolveProject(db, a.project);
+      const c = await createCategory(db, p.id, a.name);
+      return { created: { project: p.name, category: c.name } };
     }
     case 'get_project_briefing': {
       const p = await resolveProject(db, a.project);
@@ -281,7 +312,7 @@ async function callTool(db, name, a = {}) {
       return {
         today_kst: today,
         now_kst: nowKstTime(),
-        project: { id: p.id, name: p.name },
+        project: { id: p.id, name: p.name, categories: (p.categories || []).map((c) => c.name) },
         handoff_card: {
           current_status: p.current_status,
           next_steps: p.next_steps,
@@ -325,7 +356,7 @@ async function callTool(db, name, a = {}) {
       const p = await resolveProject(db, a.project);
       const s = await createSchedule(
         db,
-        { project_id: p.id, title: a.title, date: a.date, time: a.time, content: a.content, remind: a.remind, status: a.status, progress: a.progress },
+        { project_id: p.id, title: a.title, date: a.date, time: a.time, content: a.content, remind: a.remind, status: a.status, progress: a.progress, category_id: await resolveCategory(db, p, a.category) },
         BY
       );
       if (Array.isArray(a.items) && a.items.length) {
@@ -341,6 +372,12 @@ async function callTool(db, name, a = {}) {
         if (a[f] !== undefined) patch[f] = a[f];
       }
       if (a.project !== undefined) patch.project_id = (await resolveProject(db, a.project)).id;
+      if (a.category !== undefined) {
+        const cur = await getSchedule(db, a.schedule_id);
+        if (!cur) throw new UserError(`일정을 찾을 수 없습니다: id ${a.schedule_id}`);
+        const proj = (await listProjects(db)).find((x) => x.id === (patch.project_id ?? cur.project_id));
+        patch.category_id = await resolveCategory(db, proj, a.category);
+      }
       const s = await updateSchedule(db, a.schedule_id, patch, BY);
       return { updated: fmtSchedule(s) };
     }

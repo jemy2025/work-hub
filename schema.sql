@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS schedules (
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
   deleted_at TEXT,               -- 휴지통에 들어간 시각 (NULL이면 보통 일정)
   status TEXT NOT NULL DEFAULT 'todo',   -- todo | doing | done (done 칸과 함께 맞춘다)
-  progress INTEGER NOT NULL DEFAULT 0    -- 직접 정한 진척율 (세부 일정이 있으면 그 비율을 씀)
+  progress INTEGER NOT NULL DEFAULT 0,   -- 직접 정한 진척율 (세부 일정이 있으면 그 비율을 씀)
+  category_id INTEGER                    -- 프로젝트 안의 카테고리 (없으면 NULL)
 );
 CREATE INDEX IF NOT EXISTS idx_sched_date ON schedules(date);
 CREATE INDEX IF NOT EXISTS idx_sched_project ON schedules(project_id, date);
@@ -100,3 +101,13 @@ CREATE TABLE IF NOT EXISTS schedule_notes (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
 );
 CREATE INDEX IF NOT EXISTS idx_notes_schedule ON schedule_notes(schedule_id, created_at);
+
+-- 카테고리 (프로젝트 안의 세부 갈래)
+CREATE TABLE IF NOT EXISTS categories (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_categories_project ON categories(project_id, sort_order);

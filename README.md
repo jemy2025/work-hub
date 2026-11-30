@@ -29,7 +29,7 @@ Cloudflare 계정: `Mylife2scool@gmail.com's Account`. Worker `work-hub` 하나�
 SETUP_CODE=... VAPID_PRIVATE_KEY=... ./scripts/deploy.sh app    # Worker 업로드 + workers.dev + cron
 ```
 
-기존 DB 변경 기록: `ALTER TABLE schedules ADD COLUMN deleted_at TEXT` (휴지통, 2026-11-29 적용). `schedule_items` 표는 `deploy.sh schema`로 추가.
+기존 DB 변경 기록: `ALTER TABLE schedules ADD COLUMN deleted_at TEXT` (휴지통, 2026-11-29 적용), `migrations/` 폴더의 SQL (상태·진척율·메모 2026-11-29, 카테고리 2026-11-30 적용). `schedule_items` 표는 `deploy.sh schema`로 추가.
 
 토큰 권한: Workers Scripts: Edit, D1: Edit. 비밀값(`SETUP_CODE`, `VAPID_PRIVATE_KEY`)은 저장소에 넣지 않는다.
 `VAPID_PRIVATE_KEY`를 잃어버리면 새 키 쌍을 만들어 `VAPID_PUBLIC_KEY`도 바꾸고, 각 기기에서 알림을 다시 켜야 한다.

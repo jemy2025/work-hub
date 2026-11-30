@@ -72,7 +72,54 @@ function normRemind(v) {
 
 export async function listProjects(db) {
   const { results } = await db.prepare('SELECT * FROM projects ORDER BY sort_order, id').all();
+  const { results: cats } = await db.prepare('SELECT * FROM categories ORDER BY sort_order, id').all();
+  for (const p of results) p.categories = cats.filter((c) => c.project_id === p.id);
   return results;
+}
+
+// ---------- 카테고리 (프로젝트 안의 세부 갈래: 예) 카페24, Shopify) ----------
+
+export async function createCategory(db, projectId, name) {
+  const p = await getProject(db, projectId);
+  if (!p) throw new UserError('프로젝트를 찾을 수 없습니다.');
+  name = cleanText(name, 100).trim();
+  if (!name) throw new UserError('카테고리 이름이 비어 있습니다.');
+  const dup = await db.prepare('SELECT id FROM categories WHERE project_id = ? AND lower(name) = lower(?)').bind(p.id, name).first();
+  if (dup) throw new UserError(`이 프로젝트에 같은 이름의 카테고리가 이미 있습니다: ${name}`);
+  const max = await db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM categories WHERE project_id = ?').bind(p.id).first();
+  return db
+    .prepare('INSERT INTO categories (project_id, name, sort_order) VALUES (?, ?, ?) RETURNING *')
+    .bind(p.id, name, (max?.m ?? 0) + 1)
+    .first();
+}
+
+export async function updateCategory(db, id, patch) {
+  const c = await db.prepare('SELECT * FROM categories WHERE id = ?').bind(id).first();
+  if (!c) throw new UserError('카테고리를 찾을 수 없습니다.');
+  let name = c.name;
+  if (patch.name !== undefined) {
+    name = cleanText(patch.name, 100).trim();
+    if (!name) throw new UserError('카테고리 이름이 비어 있습니다.');
+    const dup = await db.prepare('SELECT id FROM categories WHERE project_id = ? AND lower(name) = lower(?) AND id != ?').bind(c.project_id, name, id).first();
+    if (dup) throw new UserError(`같은 이름의 카테고리가 이미 있습니다: ${name}`);
+  }
+  const order = patch.sort_order !== undefined ? Number(patch.sort_order) || 0 : c.sort_order;
+  return db.prepare('UPDATE categories SET name = ?, sort_order = ? WHERE id = ? RETURNING *').bind(name, order, id).first();
+}
+
+// 카테고리를 지워도 일정은 지우지 않는다(카테고리만 비운다).
+export async function deleteCategory(db, id) {
+  await db.batch([
+    db.prepare('UPDATE schedules SET category_id = NULL WHERE category_id = ?').bind(id),
+    db.prepare('DELETE FROM categories WHERE id = ?').bind(id),
+  ]);
+}
+
+async function checkCategory(db, projectId, categoryId) {
+  if (categoryId === undefined || categoryId === null || categoryId === '') return null;
+  const c = await db.prepare('SELECT id FROM categories WHERE id = ? AND project_id = ?').bind(Number(categoryId), projectId).first();
+  if (!c) throw new UserError('그 카테고리는 이 프로젝트에 없습니다.');
+  return c.id;
 }
 
 export async function getProject(db, id) {
@@ -130,7 +177,7 @@ export async function updateProject(db, id, patch, by) {
 
 export async function getSchedule(db, id, { includeDeleted = false } = {}) {
   const s = await db
-    .prepare(`SELECT s.*, p.name AS project_name FROM schedules s JOIN projects p ON p.id = s.project_id WHERE s.id = ?${includeDeleted ? '' : ' AND s.deleted_at IS NULL'}`)
+    .prepare(`SELECT s.*, p.name AS project_name, c.name AS category_name FROM schedules s JOIN projects p ON p.id = s.project_id LEFT JOIN categories c ON c.id = s.category_id WHERE s.id = ?${includeDeleted ? '' : ' AND s.deleted_at IS NULL'}`)
     .bind(id)
     .first();
   if (s) await attachItems(db, [s]);
@@ -282,12 +329,13 @@ export async function createSchedule(db, input, by) {
   const ts = nowIso();
   const row = await db
     .prepare(
-      `INSERT INTO schedules (project_id, title, date, time, content, done, done_note, done_at, remind, notify_at, notified, created_by, created_at, updated_at, status, progress)
-       VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
+      `INSERT INTO schedules (project_id, title, date, time, content, done, done_note, done_at, remind, notify_at, notified, created_by, created_at, updated_at, status, progress, category_id)
+       VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
     )
     .bind(
       project.id, title, date, time, cleanText(input.content), done,
-      done ? ts : null, remind, notifyAt, notifiedFlag(notifyAt), by, ts, ts, status, progress
+      done ? ts : null, remind, notifyAt, notifiedFlag(notifyAt), by, ts, ts, status, progress,
+      await checkCategory(db, project.id, input.category_id)
     )
     .first();
   const memo = cleanText(input.done_note ?? input.note).trim();
@@ -307,6 +355,11 @@ export async function updateSchedule(db, id, patch, by = 'web') {
   if (patch.title !== undefined) {
     next.title = cleanText(patch.title, 500).trim();
     if (!next.title) throw new UserError('일정 제목이 비어 있습니다.');
+  }
+  if (patch.category_id !== undefined) next.category_id = await checkCategory(db, next.project_id, patch.category_id);
+  else if (next.project_id !== s.project_id && next.category_id) {
+    const ok = await db.prepare('SELECT id FROM categories WHERE id = ? AND project_id = ?').bind(next.category_id, next.project_id).first();
+    if (!ok) next.category_id = null;
   }
   if (patch.date !== undefined) next.date = normDate(patch.date);
   if (patch.time !== undefined) next.time = normTime(patch.time);
@@ -330,11 +383,11 @@ export async function updateSchedule(db, id, patch, by = 'web') {
   }
   await db
     .prepare(
-      `UPDATE schedules SET project_id=?, title=?, date=?, time=?, content=?, done=?, done_at=?, remind=?, notify_at=?, notified=?, updated_at=?, status=?, progress=? WHERE id=?`
+      `UPDATE schedules SET project_id=?, title=?, date=?, time=?, content=?, done=?, done_at=?, remind=?, notify_at=?, notified=?, updated_at=?, status=?, progress=?, category_id=? WHERE id=?`
     )
     .bind(
       next.project_id, next.title, next.date, next.time, next.content, next.done,
-      next.done_at, next.remind, next.notify_at, next.notified, nowIso(), next.status, next.progress, id
+      next.done_at, next.remind, next.notify_at, next.notified, nowIso(), next.status, next.progress, next.category_id ?? null, id
     )
     .run();
   const memo = cleanText(patch.done_note ?? patch.note).trim();
@@ -349,7 +402,7 @@ export async function listSchedules(db, { from, to, project_id, include_done = t
   if (to) { where.push('s.date <= ?'); vals.push(normDate(to)); }
   if (project_id) { where.push('s.project_id = ?'); vals.push(project_id); }
   if (!include_done) where.push('s.done = 0');
-  const sql = `SELECT s.*, p.name AS project_name FROM schedules s JOIN projects p ON p.id = s.project_id
+  const sql = `SELECT s.*, p.name AS project_name, c.name AS category_name FROM schedules s JOIN projects p ON p.id = s.project_id LEFT JOIN categories c ON c.id = s.category_id
     WHERE ${where.join(' AND ')}
     ORDER BY s.date, (s.time IS NULL), s.time, s.id LIMIT 2000`;
   const { results } = await db.prepare(sql).bind(...vals).all();
@@ -371,7 +424,7 @@ export async function restoreSchedule(db, id) {
 
 export async function listTrash(db) {
   const { results } = await db
-    .prepare(`SELECT s.*, p.name AS project_name FROM schedules s JOIN projects p ON p.id = s.project_id
+    .prepare(`SELECT s.*, p.name AS project_name, c.name AS category_name FROM schedules s JOIN projects p ON p.id = s.project_id LEFT JOIN categories c ON c.id = s.category_id
               WHERE s.deleted_at IS NOT NULL ORDER BY s.deleted_at DESC LIMIT 500`)
     .all();
   return attachItems(db, results);
@@ -424,7 +477,7 @@ export function scheduleNotification(s) {
 export async function runDueNotifications(env) {
   const now = nowIso();
   const { results } = await env.DB.prepare(
-    `SELECT s.*, p.name AS project_name FROM schedules s JOIN projects p ON p.id = s.project_id
+    `SELECT s.*, p.name AS project_name, c.name AS category_name FROM schedules s JOIN projects p ON p.id = s.project_id LEFT JOIN categories c ON c.id = s.category_id
      WHERE s.notified = 0 AND s.done = 0 AND s.deleted_at IS NULL AND s.notify_at <= ? ORDER BY s.notify_at LIMIT 50`
   )
     .bind(now)

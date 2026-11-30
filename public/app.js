@@ -303,7 +303,7 @@ function route() {
 }
 
 // ---------- schedule modal ----------
-function scheduleModal({ schedule, projectId, date, onSaved }) {
+function scheduleModal({ schedule, projectId, categoryId, date, onSaved }) {
   const s = schedule || {};
   const isNew = !s.id;
   const projects = state.projects;
@@ -319,6 +319,7 @@ function scheduleModal({ schedule, projectId, date, onSaved }) {
         <select name="project_id">${projects
           .map((p) => `<option value="${p.id}" ${p.id === pid ? 'selected' : ''}>${esc(p.name)}</option>`)
           .join('')}</select></label>
+      <label class="field" id="catField"><span>카테고리</span><select name="category_id"></select></label>
       <label class="field"><span>제목</span><input type="text" name="title" value="${esc(s.title)}" required maxlength="500"></label>
       <div class="row">
         <label class="field"><span>날짜</span><input type="date" name="date" value="${esc(s.date || date || todayKst())}" required></label>
@@ -359,6 +360,16 @@ function scheduleModal({ schedule, projectId, date, onSaved }) {
       </div>
     </form>`,
     (m) => {
+      const $pSel = m.querySelector('select[name=project_id]');
+      const $cSel = m.querySelector('select[name=category_id]');
+      const fillCats = (keep) => {
+        const proj = state.projects.find((p) => p.id === Number($pSel.value));
+        const cats = proj?.categories || [];
+        m.querySelector('#catField').hidden = !cats.length;
+        $cSel.innerHTML = `<option value="">(카테고리 없음)</option>` + cats.map((c) => `<option value="${c.id}" ${c.id === keep ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+      };
+      fillCats(s.category_id ?? categoryId ?? null);
+      $pSel.addEventListener('change', () => fillCats(null));
       const $items = m.querySelector('#items');
       const itemRow = (it = {}) => {
         const row = document.createElement('div');
@@ -423,6 +434,7 @@ function scheduleModal({ schedule, projectId, date, onSaved }) {
           time: f.get('time') || null,
           remind: f.get('remind'),
           content: f.get('content'),
+          category_id: f.get('category_id') ? Number(f.get('category_id')) : null,
           status: f.get('status'),
           progress: Number(m.querySelector('input[name=progress]').value),
           done_note: f.get('done_note') || '',
@@ -587,30 +599,45 @@ async function renderGrid() {
     box.querySelector('#first').onclick = () => projectNameModal({ onSaved: () => renderGrid() });
     return;
   }
+  // 열 만들기: 카테고리가 있는 프로젝트는 카테고리마다 한 칸(+ 카테고리 없는 일정이 있으면 '기타' 칸)
+  const cols = [];
+  projects.forEach((p, pi) => {
+    const cats = p.categories || [];
+    if (!cats.length) return cols.push({ p, pi, ck: 'all', cat: null, label: null });
+    for (const c of cats) cols.push({ p, pi, ck: String(c.id), cat: c, label: c.name });
+    if (schedules.some((s) => s.project_id === p.id && !s.category_id)) cols.push({ p, pi, ck: 'none', cat: null, label: '기타' });
+  });
+  const colKey = (s, p) => ((p.categories || []).length ? (s.category_id ? String(s.category_id) : 'none') : 'all');
+  const pById = Object.fromEntries(projects.map((p) => [p.id, p]));
   const byKey = {};
-  for (const s of schedules) (byKey[`${s.project_id}|${s.date}`] ||= []).push(s);
+  for (const s of schedules) (byKey[`${s.project_id}|${colKey(s, pById[s.project_id])}|${s.date}`] ||= []).push(s);
   const openCount = {};
   for (const s of schedules) if (!s.done) openCount[s.project_id] = (openCount[s.project_id] || 0) + 1;
   const days = Array.from({ length: state.gridDays }, (_, i) => addDays(start, i));
   state.openDone ||= new Set();
+  const twoRows = projects.some((p) => (p.categories || []).length);
+  const span = (p) => cols.filter((c) => c.p.id === p.id).length;
 
   box.innerHTML = `<div class="grid-wrap"><table class="grid">
-    <thead><tr><th class="corner"></th>${projects
-      .map((p, i) => `<th><a class="ph" href="#/project/${p.id}" title="${esc(p.name)}"><span class="dot c${i % 6}"></span><span class="pn">${esc(p.name)}</span><span class="pc">${openCount[p.id] || 0}</span></a></th>`)
-      .join('')}</tr></thead>
+    <thead><tr><th class="corner" ${twoRows ? 'rowspan="2"' : ''}></th>${projects
+      .map((p, i) => {
+        const hasCats = (p.categories || []).length;
+        return `<th class="proj-th ${hasCats ? 'has-cats' : ''}" ${hasCats ? `colspan="${span(p)}"` : twoRows ? 'rowspan="2"' : ''}><a class="ph" href="#/project/${p.id}" title="${esc(p.name)}"><span class="dot c${i % 6}"></span><span class="pn">${esc(p.name)}</span><span class="pc">${openCount[p.id] || 0}</span></a></th>`;
+      })
+      .join('')}</tr>${twoRows ? `<tr class="cat-row">${cols.filter((c) => c.label).map((c) => `<th class="cat-th" style="--pc:${PCOLORS[c.pi % PCOLORS.length]}"><span>${esc(c.label)}</span></th>`).join('')}</tr>` : ''}</thead>
     <tbody>${days
       .map((d) => {
         const w = dow(d);
         const [, mo, da] = d.split('-');
         const cls = [w === 0 ? 'sun' : '', w === 6 ? 'sat' : '', w === 0 || w === 6 ? 'weekend' : '', d === today ? 'today' : '', d < today ? 'past' : ''].join(' ');
-        return `<tr class="${cls}"><th class="dcell"><div class="dnum">${Number(da)}</div><div class="dsub">${Number(mo)}월 · ${DOW[w]}</div>${d === today ? '<div class="today-badge">오늘</div>' : ''}</th>${projects
-          .map((p, pi) => {
-            const list = byKey[`${p.id}|${d}`] || [];
+        return `<tr class="${cls}"><th class="dcell"><div class="dnum">${Number(da)}</div><div class="dsub">${Number(mo)}월 · ${DOW[w]}</div>${d === today ? '<div class="today-badge">오늘</div>' : ''}</th>${cols
+          .map((c) => {
+            const key = `${c.p.id}|${c.ck}|${d}`;
+            const list = byKey[key] || [];
             const open = list.filter((s) => !s.done);
             const done = list.filter((s) => s.done);
-            const key = `${p.id}|${d}`;
             const expanded = state.openDone.has(key);
-            return `<td class="cell" data-p="${p.id}" data-d="${d}" style="--pc:${PCOLORS[pi % PCOLORS.length]}">${open.map((s) => scheduleCard(s, today)).join('')}${
+            return `<td class="cell ${c.label ? 'cat-cell' : ''}" data-p="${c.p.id}" data-c="${c.cat ? c.cat.id : ''}" data-d="${d}" style="--pc:${PCOLORS[c.pi % PCOLORS.length]}">${open.map((s) => scheduleCard(s, today)).join('')}${
               done.length
                 ? `<button class="done-toggle" data-key="${key}">${expanded ? '▾' : '▸'} 완료 ${done.length}개</button>${expanded ? `<div class="done-list">${done.map((s) => scheduleCard(s, today)).join('')}</div>` : ''}`
                 : ''
@@ -619,6 +646,11 @@ async function renderGrid() {
           .join('')}</tr>`;
       })
       .join('')}</tbody></table></div>`;
+  // 두 번째 머리줄(카테고리)도 위에 붙어 있게
+  if (twoRows) {
+    const h1 = box.querySelector('thead tr').getBoundingClientRect().height;
+    box.querySelectorAll('.cat-th').forEach((th) => (th.style.top = `${h1}px`));
+  }
 
   const sMap = Object.fromEntries(schedules.map((s) => [s.id, s]));
   const table = box.querySelector('table');
@@ -652,7 +684,7 @@ async function renderGrid() {
       return;
     }
     const cell = e.target.closest('td.cell');
-    if (cell) scheduleModal({ projectId: Number(cell.dataset.p), date: cell.dataset.d, onSaved: renderGrid });
+    if (cell) scheduleModal({ projectId: Number(cell.dataset.p), categoryId: cell.dataset.c ? Number(cell.dataset.c) : null, date: cell.dataset.d, onSaved: renderGrid });
   });
   const wrap = box.querySelector('.grid-wrap');
   if (keep) {
@@ -688,7 +720,7 @@ async function renderProject(pid) {
     return `<li class="item ${s.done ? 'done' : ''}" data-s="${s.id}">
       <input type="checkbox" ${s.done ? 'checked' : ''} aria-label="완료">
       <div class="main">
-        <div class="ttl">${esc(s.title)} ${itemProgress(s)}${s.status === 'doing' ? `<span class="badge doing">진행 중 ${s.progress_effective}%</span>` : ''}${overdue ? '<span class="badge warn">지남</span>' : ''}${s.created_by === 'claude' ? '<span class="badge">Claude</span>' : ''}</div>
+        <div class="ttl">${s.category_name ? `<span class="cat-tag">${esc(s.category_name)}</span>` : ''}${esc(s.title)} ${itemProgress(s)}${s.status === 'doing' ? `<span class="badge doing">진행 중 ${s.progress_effective}%</span>` : ''}${overdue ? '<span class="badge warn">지남</span>' : ''}${s.created_by === 'claude' ? '<span class="badge">Claude</span>' : ''}</div>
         <div class="meta">${fmtDateLong(s.date)}${s.time ? ' ' + s.time : ''} · 알림 ${REMIND_LABEL[s.remind] || ''}</div>
         ${s.content ? `<div class="desc">${esc(s.content)}</div>` : ''}
         ${(s.items || []).length ? `<ul class="sublist">${s.items.map((it) => `<li><label class="check"><input type="checkbox" data-item="${it.id}" ${it.done ? 'checked' : ''}>${it.time ? `<span class="t">${it.time}</span>` : ''}<span class="${it.done ? 'ttl-done' : ''}">${esc(it.title)}</span></label></li>`).join('')}</ul>` : ''}
@@ -745,6 +777,17 @@ async function renderProject(pid) {
       </div>
       <div>
         <section class="card">
+          <h2>카테고리<span class="spacer"></span></h2>
+          <p class="meta" style="margin-top:-6px">카테고리를 만들면 일정표에서 이 프로젝트 칸이 카테고리별로 나뉩니다. 예: 카페24, Shopify</p>
+          <ul class="cat-list">${(project.categories || []).map((c, i, arr) => `<li data-c="${c.id}"><span class="cat-name">${esc(c.name)}</span>
+            <span class="spacer"></span>
+            <button class="btn small ghost" data-up ${i === 0 ? 'disabled' : ''} title="앞으로">↑</button>
+            <button class="btn small ghost" data-down ${i === arr.length - 1 ? 'disabled' : ''} title="뒤로">↓</button>
+            <button class="btn small ghost" data-rename>이름 변경</button>
+            <button class="btn small ghost danger" data-del>삭제</button></li>`).join('') || '<li class="empty">아직 카테고리가 없습니다.</li>'}</ul>
+          <form id="cf" class="cat-add"><input type="text" name="name" placeholder="새 카테고리 이름" maxlength="100" required><button class="btn small">추가</button></form>
+        </section>
+        <section class="card">
           <h2>일정<span class="spacer"></span><button class="btn small primary" id="adds">+ 일정</button></h2>
           ${open.length ? `<ul class="list" id="openlist">${open.map(schedItem).join('')}</ul>` : '<div class="empty">남은 일정이 없습니다.</div>'}
           ${
@@ -773,6 +816,48 @@ async function renderProject(pid) {
     };
   });
   main.querySelector('#adds').onclick = () => scheduleModal({ projectId: pid, onSaved: reload });
+  main.querySelector('#cf').onsubmit = async (e) => {
+    e.preventDefault();
+    const name = new FormData(e.target).get('name');
+    await run(() => api('POST', `/projects/${pid}/categories`, { name }));
+    toast('카테고리를 만들었습니다.');
+    reload();
+  };
+  const cats = project.categories || [];
+  main.querySelectorAll('.cat-list li[data-c]').forEach((li) => {
+    const c = cats.find((x) => x.id === Number(li.dataset.c));
+    const idx = cats.indexOf(c);
+    const swap = async (j) => {
+      const o = cats[j];
+      await run(async () => {
+        await api('PATCH', `/categories/${c.id}`, { sort_order: j + 1 });
+        await api('PATCH', `/categories/${o.id}`, { sort_order: idx + 1 });
+      });
+      reload();
+    };
+    li.querySelector('[data-up]').onclick = () => swap(idx - 1);
+    li.querySelector('[data-down]').onclick = () => swap(idx + 1);
+    li.querySelector('[data-rename]').onclick = () =>
+      openModal(
+        `<h3>카테고리 이름 변경</h3><form id="rf"><label class="field"><span>이름</span><input type="text" name="name" value="${esc(c.name)}" required maxlength="100"></label>
+         <div class="foot"><span class="spacer"></span><button type="button" class="btn" id="cancel">취소</button><button class="btn primary">저장</button></div></form>`,
+        (m) => {
+          m.querySelector('#cancel').onclick = closeModal;
+          m.querySelector('#rf').onsubmit = async (e) => {
+            e.preventDefault();
+            await run(() => api('PATCH', `/categories/${c.id}`, { name: new FormData(e.target).get('name') }));
+            closeModal();
+            reload();
+          };
+        }
+      );
+    li.querySelector('[data-del]').onclick = async () => {
+      if (!(await confirmModal(`"${c.name}" 카테고리를 삭제할까요?\n이 카테고리의 일정은 지워지지 않고, 카테고리만 비워집니다.`))) return;
+      await run(() => api('DELETE', `/categories/${c.id}`));
+      toast('카테고리를 삭제했습니다. 일정은 그대로 있습니다.');
+      reload();
+    };
+  });
 
   main.querySelector('#hf').onsubmit = async (e) => {
     e.preventDefault();
@@ -852,7 +937,7 @@ function miniItemHtml(s, pi) {
   return `<div class="mi ${s.done ? 'is-done' : s.status === 'doing' ? 'is-doing' : ''}" data-s="${s.id}" style="--pc:${PCOLORS[pi % PCOLORS.length]}">
       <input type="checkbox" class="cb" ${s.done ? 'checked' : ''} aria-label="완료">
       <div class="mi-body">
-        <div class="mi-title">${s.time ? `<b>${s.time}</b> ` : ''}${esc(s.title)}</div>
+        <div class="mi-title">${s.time ? `<b>${s.time}</b> ` : ''}${s.category_name ? `<span class="cat-tag">${esc(s.category_name)}</span>` : ''}${esc(s.title)}</div>
         ${!s.done && (s.status === 'doing' || (s.items || []).length) ? `<div class="mi-meta">${s.status === 'doing' ? `<span class="tag doing">진행 중 ${s.progress_effective}%</span>` : ''}${itemProgress(s)}</div>${progressBar(s)}` : ''}
         ${!s.done && (s.items || []).length ? `<ul class="sc-items mi-items">${s.items.map((it) => `<li class="${it.done ? 'done' : ''}"><input type="checkbox" class="cb sm" data-item="${it.id}" ${it.done ? 'checked' : ''} aria-label="세부 일정 완료"><span>${it.time ? `<b>${it.time}</b> ` : ''}${esc(it.title)}</span></li>`).join('')}</ul>` : ''}
       </div>
@@ -1205,6 +1290,7 @@ const CLAUDE_GUIDE_TEMPLATE = `[Work Hub 가이드]
 
 2. 작업 중
 - 날짜가 정해진 할 일이 생기면 add_schedule로 그 프로젝트에 일정을 등록하라. 날짜와 시간은 한국 시간 기준이다.
+- 프로젝트에 카테고리(예: 카페24, Shopify)가 있으면 일정을 넣을 때 category를 지정하라. 제목 앞에 [카테고리]를 붙이지 마라. 새 카테고리가 필요하면 먼저 나에게 확인하고 create_category로 만든다.
 - 일정 안에 여러 단계가 있으면 세부 일정(체크리스트, 시간은 선택)으로 넣어라. 새 일정이면 add_schedule의 items로, 이미 있는 일정이면 add_schedule_items로 넣는다.
 - 일정을 시작하면 update_schedule로 상태를 진행 중(doing)으로 바꾸고, 진척율(progress, %)을 갱신하라. 세부 일정이 있는 일정은 체크한 비율로 진척율이 자동 계산된다.
 - 진행하면서 남길 내용이 있으면 add_schedule_note로 진행 메모를 남겨라.

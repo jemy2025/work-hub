@@ -1,7 +1,7 @@
 // HTTP handler: JSON API, MCP endpoint, embedded static files.
 import {
   UserError, listProjects, getProject, createProject, updateProject, createSchedule, updateSchedule,
-  listSchedules, getSchedule, sendPushToAll, nowIso, addItems, updateItem, trashSchedule, restoreSchedule, listTrash, addNote, carryOver,
+  listSchedules, getSchedule, sendPushToAll, nowIso, addItems, updateItem, trashSchedule, restoreSchedule, listTrash, addNote, carryOver, createCategory, updateCategory, deleteCategory,
 } from './shared.js';
 import {
   hashPassword, verifyPassword, getSetting, setSetting, createSession, destroySession, isLoggedIn,
@@ -101,12 +101,24 @@ async function api(req, env, url) {
   if ((mm = path.match(/^\/projects\/(\d+)$/))) {
     const pid = id(mm[1]);
     if (m === 'GET') {
-      const p = await getProject(db, pid);
+      const p = (await listProjects(db)).find((x) => x.id === pid);
       return p ? json(p) : err(404, '프로젝트를 찾을 수 없습니다.');
     }
     if (m === 'PATCH') return json(await updateProject(db, pid, await body(req), 'web'));
     if (m === 'DELETE') {
       await db.prepare('DELETE FROM projects WHERE id = ?').bind(pid).run();
+      return json({ ok: true });
+    }
+  }
+
+  // categories
+  if ((mm = path.match(/^\/projects\/(\d+)\/categories$/)) && m === 'POST') {
+    return json(await createCategory(db, id(mm[1]), (await body(req)).name));
+  }
+  if ((mm = path.match(/^\/categories\/(\d+)$/))) {
+    if (m === 'PATCH') return json(await updateCategory(db, id(mm[1]), await body(req)));
+    if (m === 'DELETE') {
+      await deleteCategory(db, id(mm[1]));
       return json({ ok: true });
     }
   }
