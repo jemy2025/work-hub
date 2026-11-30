@@ -968,6 +968,22 @@ async function renderProject(pid) {
 }
 
 // ---------- mini (좁은 창용: 프로젝트별 오늘 할 일) ----------
+// 미니 보기 프로젝트 칸 접기: 사용자가 고른 것을 기억하고, 고른 적이 없으면 오늘 일을 다 끝낸 프로젝트는 접는다.
+function miniFoldPrefs() {
+  try { return JSON.parse(localStorage.getItem('wh_mini_fold') || '{}'); } catch { return {}; }
+}
+function miniSectionCollapsed(pid, openN, doneN) {
+  const pref = miniFoldPrefs()[pid];
+  if (pref === 'open') return false;
+  if (pref === 'closed') return true;
+  return openN === 0 && doneN > 0;
+}
+function setMiniFold(pid, collapsed) {
+  const prefs = miniFoldPrefs();
+  prefs[pid] = collapsed ? 'closed' : 'open';
+  try { localStorage.setItem('wh_mini_fold', JSON.stringify(prefs)); } catch {}
+}
+
 function miniItemHtml(s, pi) {
   return `<div class="mi ${s.done ? 'is-done' : s.status === 'doing' ? 'is-doing' : ''}" data-s="${s.id}" style="--pc:${PCOLORS[pi % PCOLORS.length]}">
       <input type="checkbox" class="cb" ${s.done ? 'checked' : ''} aria-label="완료">
@@ -1011,10 +1027,16 @@ function miniHtml({ today, projects, todays, overdue }, { pip = false } = {}) {
       const open = list.filter((s) => !s.done);
       const done = list.filter((s) => s.done);
       const exp = state.miniOpenDone.has(p.id);
-      return `<section class="mini-proj">
-        <${pip ? 'div' : 'a'} class="ph" ${pip ? '' : `href="#/project/${p.id}"`}><span class="dot" style="background:${PCOLORS[pi % PCOLORS.length]}"></span><span class="pn">${esc(p.name)}</span><span class="pc">${open.length}</span></${pip ? 'div' : 'a'}>
-        ${groupByCategory(open, p, (s) => miniItemHtml(s, pi)) || (done.length ? '' : '<div class="mini-empty">오늘 일정 없음</div>')}
-        ${done.length ? `<button class="done-toggle" data-p="${p.id}">${exp ? '▾' : '▸'} 완료 ${done.length}개</button>${exp ? groupByCategory(done, p, (s) => miniItemHtml(s, pi)) : ''}` : ''}
+      const collapsed = miniSectionCollapsed(p.id, open.length, done.length);
+      const summary = open.length ? `남은 ${open.length}` : done.length ? `✓ 모두 완료 ${done.length}` : '일정 없음';
+      return `<section class="mini-proj ${collapsed ? 'is-collapsed' : ''}">
+        <div class="ph mini-ph" data-fold="${p.id}" role="button" tabindex="0" aria-expanded="${!collapsed}" title="${collapsed ? '펼치기' : '접기'}">
+          <span class="fold">${collapsed ? '▸' : '▾'}</span><span class="dot" style="background:${PCOLORS[pi % PCOLORS.length]}"></span><span class="pn">${esc(p.name)}</span>
+          <span class="pc ${!open.length && done.length ? 'all-done' : ''}">${collapsed ? summary : open.length}</span>
+          ${pip ? '' : `<a class="goto" href="#/project/${p.id}" title="프로젝트 화면 열기" aria-label="프로젝트 화면 열기">↗</a>`}
+        </div>
+        ${collapsed ? '' : `${groupByCategory(open, p, (s) => miniItemHtml(s, pi)) || (done.length ? '' : '<div class="mini-empty">오늘 일정 없음</div>')}
+        ${done.length ? `<button class="done-toggle" data-p="${p.id}">${exp ? '▾' : '▸'} 완료 ${done.length}개</button>${exp ? groupByCategory(done, p, (s) => miniItemHtml(s, pi)) : ''}` : ''}`}
       </section>`;
     }).join('') || '<div class="card">아직 프로젝트가 없습니다.</div>'}
     ${pip ? '<div class="mini-foot"><span class="meta">1분마다 자동 새로고침</span></div>' : '<div class="mini-foot"><a href="#/" id="fullGrid">전체 일정표 보기</a> · <span class="meta">1분마다 자동 새로고침</span></div>'}`;
@@ -1030,7 +1052,15 @@ function bindMini(root, data, rerender) {
   root.querySelector('#pipToggle')?.addEventListener('click', (e) => { e.stopPropagation(); setPipCollapsed(!pipCollapsed()); });
   // 접혀 있을 때는 줄 아무 곳이나 눌러도 펼친다.
   root.querySelector('.pip-bar')?.addEventListener('click', () => { if (pipCollapsed()) setPipCollapsed(false); });
+  root.querySelectorAll('[data-fold]').forEach((el) => el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.click(); } }));
   root.addEventListener('click', async (e) => {
+    if (e.target.closest('.goto')) return;
+    const fold = e.target.closest('[data-fold]');
+    if (fold) {
+      const sec = fold.closest('.mini-proj');
+      setMiniFold(Number(fold.dataset.fold), !sec.classList.contains('is-collapsed'));
+      return rerender();
+    }
     const t = e.target.closest('.done-toggle');
     if (t) {
       const id = Number(t.dataset.p);

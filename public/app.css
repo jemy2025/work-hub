@@ -470,3 +470,67 @@ html.pip-collapsed #pipToggle { min-width: 28px; padding: 0 6px; }
 td.cell > .sub-h:first-child, .mini-proj .ph + .sub-h { margin-top: 2px; }
 .mini-proj .sub-h { margin-left: 8px; }
 td.merged-cell { min-width: 300px; }
+
+/* 미니 보기: 프로젝트 칸 접기 */
+.mini-ph { cursor: pointer; user-select: none; border-radius: 8px; }
+.mini-ph:hover { background: var(--surface-2); }
+.mini-ph .fold { width: 12px; color: var(--muted); font-size: 11px; flex: none; }
+.mini-ph .goto { flex: none; color: var(--muted); padding: 0 6px; border-radius: 6px; font-weight: 600; }
+.mini-ph .goto:hover { color: var(--accent-ink); background: var(--accent-soft); text-decoration: none; }
+.mini-ph .pc.all-done { color: var(--ok); background: var(--ok-soft); }
+.mini-proj.is-collapsed { padding-bottom: 10px; }
+.mini-proj.is-collapsed .mini-ph { padding-bottom: 2px; }
+
+/* ===== 촘촘하게 (글자·간격 줄이기) ===== */
+body { font-size: 14px; }
+.nav a { font-size: 13px; padding: 6px 10px; }
+.btn { font-size: 13px; min-height: 32px; padding: 5px 12px; }
+.btn.small { font-size: 12px; min-height: 28px; padding: 3px 9px; }
+.btn.icon { width: 32px; font-size: 18px; }
+.range-title { font-size: 18px; }
+.pill { height: 32px; font-size: 13px; }
+.pill-n { min-width: 22px; height: 22px; }
+.ph { font-size: 14px; }
+.dnum { font-size: 19px; }
+.dsub { font-size: 11px; }
+.grid thead th { padding: 9px 12px; }
+.grid td.cell { padding: 6px; }
+.sc { padding: 6px 8px 6px 11px; margin-bottom: 5px; }
+.sc-title { font-size: 13px; line-height: 1.35; }
+.sc-time { font-size: 11px; }
+.tag, .prog { font-size: 10.5px; }
+.sc-items { margin: 6px 0 0 24px; padding-top: 5px; }
+.sc-items li { font-size: 12px; line-height: 1.4; padding: 1px 0; gap: 6px; }
+input.cb { width: 16px; height: 16px; border-radius: 4px; }
+input.cb:checked::after { width: 8px; height: 4px; }
+input.cb.sm { width: 14px; height: 14px; }
+.sub-h { font-size: 11px; margin: 6px 2px 4px; }
+.done-toggle { font-size: 11.5px; padding: 3px 4px; }
+.card h2 { font-size: 15px; }
+.page-title h1 { font-size: 20px; }
+label.field > span, .flabel { font-size: 12px; }
+input[type=text], input[type=password], input[type=url], input[type=date], input[type=time], input[type=search], select, textarea { min-height: 34px; padding: 6px 9px; font-size: 14px; }
+.modal h3 { font-size: 16px; }
+
+/* 미니 보기 · 항상 위 창은 더 촘촘하게 */
+main.mini { padding: 10px 10px 16px; }
+.mini-head { margin: 0 2px 8px; gap: 6px; }
+.mini-date { font-size: 16px; }
+.mini-date span { font-size: 12px; }
+.mini-head .meta { font-size: 11px; }
+.mini-proj { padding: 6px 6px 3px; margin-bottom: 8px; border-radius: 12px; }
+.mini-proj .ph { padding: 3px 4px 5px; font-size: 13px; }
+.mini-proj .pc { font-size: 11px; }
+.mi { gap: 8px; padding: 6px 6px 6px 10px; }
+.mi::before { top: 8px; bottom: 8px; }
+.mi-title { font-size: 12.5px; line-height: 1.35; font-weight: 600; }
+.mi-meta { margin-top: 3px; gap: 4px; }
+.mi .pbar { margin-top: 4px; height: 4px; }
+.mi-items { margin: 5px 0 0 0; padding-top: 4px; }
+.mi-items li { font-size: 11.5px; padding: 1px 0; }
+.mini-proj .sub-h { margin: 4px 0 2px 8px; }
+.mini-proj .done-toggle { padding: 2px 6px; }
+.mini-empty { font-size: 12px; padding: 0 6px 6px; }
+.mini-foot { font-size: 11px; margin-top: 10px; }
+.pip-bar { padding: 7px 10px; }
+.pip-sum { font-size: 13px; }
