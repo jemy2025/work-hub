@@ -534,3 +534,35 @@ main.mini { padding: 10px 10px 16px; }
 .mini-foot { font-size: 11px; margin-top: 10px; }
 .pip-bar { padding: 7px 10px; }
 .pip-sum { font-size: 13px; }
+
+/* 프로젝트 바로 가기 줄 */
+.proj-nav { display: flex; gap: 6px; flex-wrap: wrap; margin: -4px 0 10px; }
+.pchip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--pc, var(--border)) 35%, var(--border)); background: color-mix(in srgb, var(--pc, var(--surface)) 10%, var(--surface)); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.pchip:hover { background: color-mix(in srgb, var(--pc, var(--surface)) 18%, var(--surface)); }
+.pchip.settings { --pc: transparent; background: var(--surface); border-color: var(--border); color: var(--muted); }
+.pchip .hid { font-size: 11px; color: var(--warn); font-weight: 700; }
+
+/* 프로젝트별 바탕색 + 경계선 */
+.grid td.cell { background-image: linear-gradient(color-mix(in srgb, var(--pc) 6%, transparent), color-mix(in srgb, var(--pc) 6%, transparent)); }
+.grid thead th.proj-th { background-image: linear-gradient(color-mix(in srgb, var(--pc) 14%, transparent), color-mix(in srgb, var(--pc) 14%, transparent)); box-shadow: inset 0 3px 0 var(--pc); }
+.grid thead th.cat-th { background-image: linear-gradient(color-mix(in srgb, var(--pc) 9%, transparent), color-mix(in srgb, var(--pc) 9%, transparent)); }
+.grid td.p-start, .grid th.p-start, .grid thead th.proj-th { border-left: 2px solid color-mix(in srgb, var(--pc) 55%, transparent); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .grid td.cell { background-image: linear-gradient(color-mix(in srgb, var(--pc) 9%, transparent), color-mix(in srgb, var(--pc) 9%, transparent)); }
+  :root:not([data-theme="light"]) .grid thead th.proj-th { background-image: linear-gradient(color-mix(in srgb, var(--pc) 20%, transparent), color-mix(in srgb, var(--pc) 20%, transparent)); }
+}
+/* 옆으로 밀어도 프로젝트 이름이 보이게 */
+.grid thead th.proj-th .ph-wrap { position: sticky; left: calc(var(--date-w) + 10px); max-width: calc(100vw - var(--date-w) - 80px); }
+@keyframes flashpc { from { box-shadow: inset 0 3px 0 var(--pc), inset 0 0 0 2px var(--pc); } to { box-shadow: inset 0 3px 0 var(--pc); } }
+.grid thead th.proj-th.flash { animation: flashpc 1.2s ease-out; }
+
+/* 보기 설정 창 */
+.vis-list { list-style: none; margin: 0 0 8px; padding: 0; max-height: 55vh; overflow: auto; }
+.vis-list li { padding: 8px 0; border-top: 1px solid var(--border); }
+.vis-list li:first-child { border-top: 0; }
+.vis-p { gap: 8px; }
+.vis-cats { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 6px 0 0 26px; font-size: 13px; }
+.vis-cats input:disabled + * , .vis-cats label:has(input:disabled) { opacity: .45; }
+.grid thead th.proj-th .ph-wrap { width: max-content; display: inline-flex; }
+.grid thead th.proj-th .ph-wrap .ph { flex: none; }
+.grid thead th.proj-th .ph-wrap .ph .pn { max-width: 260px; }

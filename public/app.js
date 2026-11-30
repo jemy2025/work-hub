@@ -533,6 +533,60 @@ function listModal(title, list, onSaved) {
   );
 }
 
+// 보기 설정: 숨긴 프로젝트·카테고리 (이 기기에서만 기억)
+function viewPrefs() {
+  try {
+    const v = JSON.parse(localStorage.getItem('wh_hidden') || '{}');
+    return { p: v.p || [], c: v.c || [] };
+  } catch { return { p: [], c: [] }; }
+}
+function saveViewPrefs(v) {
+  try { localStorage.setItem('wh_hidden', JSON.stringify(v)); } catch {}
+}
+// 숨긴 것을 뺀 프로젝트 목록. 카테고리를 모두 숨긴 프로젝트도 뺀다.
+function visibleProjects(all) {
+  const v = viewPrefs();
+  return all
+    .filter((p) => !v.p.includes(p.id))
+    .map((p) => ({ ...p, _allCats: (p.categories || []).length, categories: (p.categories || []).filter((c) => !v.c.includes(c.id)) }))
+    .filter((p) => !(p._allCats && !p.categories.length));
+}
+function visibleSchedule(s, shown) {
+  const v = viewPrefs();
+  if (!shown.some((p) => p.id === s.project_id)) return false;
+  return !(s.category_id && v.c.includes(s.category_id));
+}
+
+function viewSettingsModal(all, onSaved) {
+  const v = viewPrefs();
+  openModal(
+    `<h3>보기 설정</h3>
+     <p class="meta" style="margin-top:-8px">체크한 것만 일정표와 미니 보기에 보입니다. 이 기기에서만 기억합니다.</p>
+     <form id="vf"><ul class="vis-list">${all.map((p, i) => `<li>
+        <label class="check vis-p"><input type="checkbox" data-vp="${p.id}" ${v.p.includes(p.id) ? '' : 'checked'}><span class="dot" style="background:${PCOLORS[i % PCOLORS.length]}"></span><b>${esc(p.name)}</b></label>
+        ${(p.categories || []).length ? `<div class="vis-cats">${p.categories.map((c) => `<label class="check"><input type="checkbox" data-vc="${c.id}" data-of="${p.id}" ${v.c.includes(c.id) ? '' : 'checked'}>${esc(c.name)}</label>`).join('')}</div>` : ''}
+      </li>`).join('')}</ul>
+     <div class="foot"><button type="button" class="btn" id="vall">모두 보기</button><span class="spacer"></span><button type="button" class="btn" id="cancel">취소</button><button class="btn primary">적용</button></div></form>`,
+    (m) => {
+      m.querySelector('#cancel').onclick = closeModal;
+      m.querySelector('#vall').onclick = () => m.querySelectorAll('input[type=checkbox]').forEach((x) => (x.checked = true));
+      // 프로젝트를 끄면 그 카테고리 체크도 흐리게
+      const sync = () => m.querySelectorAll('[data-vc]').forEach((x) => (x.disabled = !m.querySelector(`[data-vp="${x.dataset.of}"]`).checked));
+      m.querySelectorAll('[data-vp]').forEach((x) => (x.onchange = sync));
+      sync();
+      m.querySelector('#vf').onsubmit = (e) => {
+        e.preventDefault();
+        saveViewPrefs({
+          p: [...m.querySelectorAll('[data-vp]')].filter((x) => !x.checked).map((x) => Number(x.dataset.vp)),
+          c: [...m.querySelectorAll('[data-vc]')].filter((x) => !x.checked).map((x) => Number(x.dataset.vc)),
+        });
+        closeModal();
+        onSaved?.();
+      };
+    }
+  );
+}
+
 function catMerged(pid) {
   try { return localStorage.getItem(`wh_cat_merged_${pid}`) === '1'; } catch { return false; }
 }
@@ -592,6 +646,7 @@ async function renderGrid() {
         <button class="btn primary" id="news">+ 일정</button>
       </div>
     </div>
+    <div class="proj-nav" id="projnav"></div>
     <div id="gridbox"><div class="muted">불러오는 중…</div></div>`,
     true
   );
@@ -601,12 +656,23 @@ async function renderGrid() {
   main.querySelector('#newp').onclick = () => projectNameModal({ onSaved: () => renderGrid() });
   main.querySelector('#news').onclick = () => scheduleModal({ onSaved: renderGrid });
 
-  const [projects, schedules, overdueAll, todayOpen] = await Promise.all([
+  const [allProjects, allSchedules, allOverdue, allToday] = await Promise.all([
     loadProjects(),
     api('GET', `/schedules?from=${start}&to=${end}`),
     api('GET', `/schedules?to=${addDays(today, -1)}&include_done=0`),
     api('GET', `/schedules?from=${today}&to=${today}&include_done=0`),
   ]);
+  const projects = visibleProjects(allProjects);
+  const keepS = (x) => visibleSchedule(x, projects);
+  const schedules = allSchedules.filter(keepS);
+  const overdueAll = allOverdue.filter(keepS);
+  const todayOpen = allToday.filter(keepS);
+  const hiddenCount = allProjects.length - projects.length + viewPrefs().c.length;
+  const pColor = (p) => PCOLORS[allProjects.findIndex((x) => x.id === p.id) % PCOLORS.length];
+  const nav = main.querySelector('#projnav');
+  nav.innerHTML = `${projects.map((p) => `<button class="pchip" data-jump="${p.id}" style="--pc:${pColor(p)}"><span class="dot" style="background:${pColor(p)}"></span>${esc(p.name)}</button>`).join('')}
+    <button class="pchip settings" id="viewset">⚙ 보기 설정${hiddenCount ? ` <span class="hid">숨김 ${hiddenCount}</span>` : ''}</button>`;
+  nav.querySelector('#viewset').onclick = () => viewSettingsModal(allProjects, () => { state.freshGrid = true; renderGrid(); });
   const sum = main.querySelector('#summary');
   sum.innerHTML = `<button class="pill" id="sumToday"><span class="pill-n">${todayOpen.length}</span>오늘 할 일</button>
     <button class="pill ${overdueAll.length ? 'warn' : ''}" id="sumOver"><span class="pill-n">${overdueAll.length}</span>밀린 일</button>`;
@@ -621,7 +687,8 @@ async function renderGrid() {
   }
   // 열 만들기: 카테고리가 있는 프로젝트는 카테고리마다 한 칸(+ 카테고리 없는 일정이 있으면 '기타' 칸)
   const cols = [];
-  projects.forEach((p, pi) => {
+  projects.forEach((p) => {
+    const pi = allProjects.findIndex((x) => x.id === p.id);
     const cats = p.categories || [];
     if (!cats.length || catMerged(p.id)) return cols.push({ p, pi, ck: 'all', cat: null, label: null, merged: cats.length > 0 });
     for (const c of cats) cols.push({ p, pi, ck: String(c.id), cat: c, label: c.name });
@@ -641,14 +708,15 @@ async function renderGrid() {
 
   box.innerHTML = `<div class="grid-wrap"><table class="grid">
     <thead><tr><th class="corner" ${twoRows ? 'rowspan="2"' : ''}></th>${projects
-      .map((p, i) => {
+      .map((p) => {
+        const i = allProjects.findIndex((x) => x.id === p.id);
         const hasCats = split(p);
         const toggle = (p.categories || []).length
           ? `<button class="view-toggle" data-merge="${p.id}" title="${hasCats ? '한 칸에 카테고리 소제목으로 모아 봅니다' : '카테고리별 칸으로 나눠 봅니다'}">${hasCats ? '모아 보기' : '넓게 보기'}</button>`
           : '';
-        return `<th class="proj-th ${hasCats ? 'has-cats' : ''}" ${hasCats ? `colspan="${span(p)}"` : twoRows ? 'rowspan="2"' : ''}><div class="ph-wrap"><a class="ph" href="#/project/${p.id}" title="${esc(p.name)}"><span class="dot c${i % 6}"></span><span class="pn">${esc(p.name)}</span><span class="pc">${openCount[p.id] || 0}</span></a>${toggle}</div></th>`;
+        return `<th class="proj-th ${hasCats ? 'has-cats' : ''}" data-pid="${p.id}" style="--pc:${PCOLORS[i % PCOLORS.length]}" ${hasCats ? `colspan="${span(p)}"` : twoRows ? 'rowspan="2"' : ''}><div class="ph-wrap"><a class="ph" href="#/project/${p.id}" title="${esc(p.name)}"><span class="dot c${i % 6}"></span><span class="pn">${esc(p.name)}</span><span class="pc">${openCount[p.id] || 0}</span></a>${toggle}</div></th>`;
       })
-      .join('')}</tr>${twoRows ? `<tr class="cat-row">${cols.filter((c) => c.label).map((c) => `<th class="cat-th" style="--pc:${PCOLORS[c.pi % PCOLORS.length]}"><span>${esc(c.label)}</span></th>`).join('')}</tr>` : ''}</thead>
+      .join('')}</tr>${twoRows ? `<tr class="cat-row">${cols.filter((c) => c.label).map((c) => `<th class="cat-th ${cols.find((x) => x.p.id === c.p.id) === c ? 'p-start' : ''}" style="--pc:${PCOLORS[c.pi % PCOLORS.length]}"><span>${esc(c.label)}</span></th>`).join('')}</tr>` : ''}</thead>
     <tbody>${days
       .map((d) => {
         const w = dow(d);
@@ -662,7 +730,7 @@ async function renderGrid() {
             const done = list.filter((s) => s.done);
             const expanded = state.openDone.has(key);
             const draw = (arr) => (c.merged ? groupByCategory(arr, c.p, (x) => scheduleCard(x, today)) : arr.map((x) => scheduleCard(x, today)).join(''));
-            return `<td class="cell ${c.label ? 'cat-cell' : ''} ${c.merged ? 'merged-cell' : ''}" data-p="${c.p.id}" data-c="${c.cat ? c.cat.id : ''}" data-d="${d}" style="--pc:${PCOLORS[c.pi % PCOLORS.length]}">${draw(open)}${
+            return `<td class="cell ${c.label ? 'cat-cell' : ''} ${c.merged ? 'merged-cell' : ''} ${cols.find((x) => x.p.id === c.p.id) === c ? 'p-start' : ''}" data-p="${c.p.id}" data-c="${c.cat ? c.cat.id : ''}" data-d="${d}" style="--pc:${PCOLORS[c.pi % PCOLORS.length]}">${draw(open)}${
               done.length
                 ? `<button class="done-toggle" data-key="${key}">${expanded ? '▾' : '▸'} 완료 ${done.length}개</button>${expanded ? `<div class="done-list">${draw(done)}</div>` : ''}`
                 : ''
@@ -671,6 +739,18 @@ async function renderGrid() {
           .join('')}</tr>`;
       })
       .join('')}</tbody></table></div>`;
+  nav.querySelectorAll('[data-jump]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const wrap = box.querySelector('.grid-wrap');
+      const th = box.querySelector(`th[data-pid="${b.dataset.jump}"]`);
+      if (!wrap || !th) return;
+      const dateW = box.querySelector('th.corner').getBoundingClientRect().width;
+      wrap.scrollTo({ left: Math.max(0, th.offsetLeft - dateW), behavior: 'smooth' });
+      th.classList.remove('flash');
+      void th.offsetWidth;
+      th.classList.add('flash');
+    })
+  );
   box.querySelectorAll('[data-merge]').forEach((b) =>
     b.addEventListener('click', (e) => {
       e.preventDefault();
@@ -1002,10 +1082,12 @@ async function loadMiniData() {
     api('GET', `/schedules?from=${today}&to=${today}`),
     api('GET', `/schedules?to=${addDays(today, -1)}&include_done=0`),
   ]);
-  return { today, projects, todays, overdue };
+  const shown = visibleProjects(projects);
+  const keepS = (x) => visibleSchedule(x, shown);
+  return { today, projects: shown, todays: todays.filter(keepS), overdue: overdue.filter(keepS), allProjects: projects };
 }
 
-function miniHtml({ today, projects, todays, overdue }, { pip = false } = {}) {
+function miniHtml({ today, projects, todays, overdue, allProjects }, { pip = false } = {}) {
   state.miniOpenDone ||= new Set();
   const byP = {};
   for (const s of todays) (byP[s.project_id] ||= []).push(s);
@@ -1020,9 +1102,11 @@ function miniHtml({ today, projects, todays, overdue }, { pip = false } = {}) {
       <span class="spacer"></span>
       ${overdue.length ? `<button class="pill warn" id="miniOver"><span class="pill-n">${overdue.length}</span>밀린 일</button>` : ''}
       ${!pip && 'documentPictureInPicture' in window ? '<button class="btn" id="pinTop" title="다른 프로그램 위에 항상 떠 있는 작은 창으로 엽니다">📌 항상 위</button>' : ''}
+      <button class="btn icon" id="miniView" title="보기 설정: 볼 프로젝트·카테고리 고르기" aria-label="보기 설정">⚙</button>
       <button class="btn icon" id="miniAdd" title="오늘 일정 추가" aria-label="오늘 일정 추가">+</button>
     </div>
-    ${projects.map((p, pi) => {
+    ${projects.map((p) => {
+      const pi = (allProjects || projects).findIndex((x) => x.id === p.id);
       const list = byP[p.id] || [];
       const open = list.filter((s) => !s.done);
       const done = list.filter((s) => s.done);
@@ -1047,6 +1131,7 @@ function bindMini(root, data, rerender) {
   const all = Object.fromEntries([...todays, ...overdue].map((s) => [s.id, s]));
   root.querySelector('#miniOver')?.addEventListener('click', () => listModal('밀린 일 (지난 날짜, 미완료)', overdue, rerender));
   root.querySelector('#miniAdd').onclick = () => scheduleModal({ date: today, onSaved: rerender });
+  root.querySelector('#miniView').onclick = () => viewSettingsModal(data.allProjects || state.projects, refreshAllMini);
   root.querySelector('#fullGrid')?.addEventListener('click', () => { state.forceGrid = true; });
   root.querySelector('#pinTop')?.addEventListener('click', openPinnedWindow);
   root.querySelector('#pipToggle')?.addEventListener('click', (e) => { e.stopPropagation(); setPipCollapsed(!pipCollapsed()); });
