@@ -533,6 +533,26 @@ function listModal(title, list, onSaved) {
   );
 }
 
+function catMerged(pid) {
+  try { return localStorage.getItem(`wh_cat_merged_${pid}`) === '1'; } catch { return false; }
+}
+function setCatMerged(pid, v) {
+  try { localStorage.setItem(`wh_cat_merged_${pid}`, v ? '1' : '0'); } catch {}
+}
+// 카테고리 소제목으로 묶어서 그린다 (카테고리 순서, 없는 것은 '기타')
+function groupByCategory(list, project, render) {
+  const cats = project?.categories || [];
+  if (!cats.length) return list.map(render).join('');
+  const out = [];
+  for (const c of cats) {
+    const g = list.filter((s) => s.category_id === c.id);
+    if (g.length) out.push(`<div class="sub-h">${esc(c.name)}</div>${g.map(render).join('')}`);
+  }
+  const rest = list.filter((s) => !s.category_id || !cats.some((c) => c.id === s.category_id));
+  if (rest.length) out.push(`<div class="sub-h">기타</div>${rest.map(render).join('')}`);
+  return out.join('');
+}
+
 function scheduleCard(s, today) {
   const overdue = !s.done && s.date < today;
   const items = s.items || [];
@@ -603,11 +623,12 @@ async function renderGrid() {
   const cols = [];
   projects.forEach((p, pi) => {
     const cats = p.categories || [];
-    if (!cats.length) return cols.push({ p, pi, ck: 'all', cat: null, label: null });
+    if (!cats.length || catMerged(p.id)) return cols.push({ p, pi, ck: 'all', cat: null, label: null, merged: cats.length > 0 });
     for (const c of cats) cols.push({ p, pi, ck: String(c.id), cat: c, label: c.name });
     if (schedules.some((s) => s.project_id === p.id && !s.category_id)) cols.push({ p, pi, ck: 'none', cat: null, label: '기타' });
   });
-  const colKey = (s, p) => ((p.categories || []).length ? (s.category_id ? String(s.category_id) : 'none') : 'all');
+  const split = (p) => (p.categories || []).length && !catMerged(p.id);
+  const colKey = (s, p) => (split(p) ? (s.category_id ? String(s.category_id) : 'none') : 'all');
   const pById = Object.fromEntries(projects.map((p) => [p.id, p]));
   const byKey = {};
   for (const s of schedules) (byKey[`${s.project_id}|${colKey(s, pById[s.project_id])}|${s.date}`] ||= []).push(s);
@@ -615,14 +636,17 @@ async function renderGrid() {
   for (const s of schedules) if (!s.done) openCount[s.project_id] = (openCount[s.project_id] || 0) + 1;
   const days = Array.from({ length: state.gridDays }, (_, i) => addDays(start, i));
   state.openDone ||= new Set();
-  const twoRows = projects.some((p) => (p.categories || []).length);
+  const twoRows = projects.some((p) => split(p));
   const span = (p) => cols.filter((c) => c.p.id === p.id).length;
 
   box.innerHTML = `<div class="grid-wrap"><table class="grid">
     <thead><tr><th class="corner" ${twoRows ? 'rowspan="2"' : ''}></th>${projects
       .map((p, i) => {
-        const hasCats = (p.categories || []).length;
-        return `<th class="proj-th ${hasCats ? 'has-cats' : ''}" ${hasCats ? `colspan="${span(p)}"` : twoRows ? 'rowspan="2"' : ''}><a class="ph" href="#/project/${p.id}" title="${esc(p.name)}"><span class="dot c${i % 6}"></span><span class="pn">${esc(p.name)}</span><span class="pc">${openCount[p.id] || 0}</span></a></th>`;
+        const hasCats = split(p);
+        const toggle = (p.categories || []).length
+          ? `<button class="view-toggle" data-merge="${p.id}" title="${hasCats ? '한 칸에 카테고리 소제목으로 모아 봅니다' : '카테고리별 칸으로 나눠 봅니다'}">${hasCats ? '모아 보기' : '넓게 보기'}</button>`
+          : '';
+        return `<th class="proj-th ${hasCats ? 'has-cats' : ''}" ${hasCats ? `colspan="${span(p)}"` : twoRows ? 'rowspan="2"' : ''}><div class="ph-wrap"><a class="ph" href="#/project/${p.id}" title="${esc(p.name)}"><span class="dot c${i % 6}"></span><span class="pn">${esc(p.name)}</span><span class="pc">${openCount[p.id] || 0}</span></a>${toggle}</div></th>`;
       })
       .join('')}</tr>${twoRows ? `<tr class="cat-row">${cols.filter((c) => c.label).map((c) => `<th class="cat-th" style="--pc:${PCOLORS[c.pi % PCOLORS.length]}"><span>${esc(c.label)}</span></th>`).join('')}</tr>` : ''}</thead>
     <tbody>${days
@@ -637,15 +661,26 @@ async function renderGrid() {
             const open = list.filter((s) => !s.done);
             const done = list.filter((s) => s.done);
             const expanded = state.openDone.has(key);
-            return `<td class="cell ${c.label ? 'cat-cell' : ''}" data-p="${c.p.id}" data-c="${c.cat ? c.cat.id : ''}" data-d="${d}" style="--pc:${PCOLORS[c.pi % PCOLORS.length]}">${open.map((s) => scheduleCard(s, today)).join('')}${
+            const draw = (arr) => (c.merged ? groupByCategory(arr, c.p, (x) => scheduleCard(x, today)) : arr.map((x) => scheduleCard(x, today)).join(''));
+            return `<td class="cell ${c.label ? 'cat-cell' : ''} ${c.merged ? 'merged-cell' : ''}" data-p="${c.p.id}" data-c="${c.cat ? c.cat.id : ''}" data-d="${d}" style="--pc:${PCOLORS[c.pi % PCOLORS.length]}">${draw(open)}${
               done.length
-                ? `<button class="done-toggle" data-key="${key}">${expanded ? '▾' : '▸'} 완료 ${done.length}개</button>${expanded ? `<div class="done-list">${done.map((s) => scheduleCard(s, today)).join('')}</div>` : ''}`
+                ? `<button class="done-toggle" data-key="${key}">${expanded ? '▾' : '▸'} 완료 ${done.length}개</button>${expanded ? `<div class="done-list">${draw(done)}</div>` : ''}`
                 : ''
             }<div class="add-hint">+ 일정 추가</div></td>`;
           })
           .join('')}</tr>`;
       })
       .join('')}</tbody></table></div>`;
+  box.querySelectorAll('[data-merge]').forEach((b) =>
+    b.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const pid = Number(b.dataset.merge);
+      setCatMerged(pid, !catMerged(pid));
+      state.freshGrid = false;
+      renderGrid();
+    })
+  );
   // 두 번째 머리줄(카테고리)도 위에 붙어 있게
   if (twoRows) {
     const h1 = box.querySelector('thead tr').getBoundingClientRect().height;
@@ -937,7 +972,7 @@ function miniItemHtml(s, pi) {
   return `<div class="mi ${s.done ? 'is-done' : s.status === 'doing' ? 'is-doing' : ''}" data-s="${s.id}" style="--pc:${PCOLORS[pi % PCOLORS.length]}">
       <input type="checkbox" class="cb" ${s.done ? 'checked' : ''} aria-label="완료">
       <div class="mi-body">
-        <div class="mi-title">${s.time ? `<b>${s.time}</b> ` : ''}${s.category_name ? `<span class="cat-tag">${esc(s.category_name)}</span>` : ''}${esc(s.title)}</div>
+        <div class="mi-title">${s.time ? `<b>${s.time}</b> ` : ''}${esc(s.title)}</div>
         ${!s.done && (s.status === 'doing' || (s.items || []).length) ? `<div class="mi-meta">${s.status === 'doing' ? `<span class="tag doing">진행 중 ${s.progress_effective}%</span>` : ''}${itemProgress(s)}</div>${progressBar(s)}` : ''}
         ${!s.done && (s.items || []).length ? `<ul class="sc-items mi-items">${s.items.map((it) => `<li class="${it.done ? 'done' : ''}"><input type="checkbox" class="cb sm" data-item="${it.id}" ${it.done ? 'checked' : ''} aria-label="세부 일정 완료"><span>${it.time ? `<b>${it.time}</b> ` : ''}${esc(it.title)}</span></li>`).join('')}</ul>` : ''}
       </div>
@@ -978,8 +1013,8 @@ function miniHtml({ today, projects, todays, overdue }, { pip = false } = {}) {
       const exp = state.miniOpenDone.has(p.id);
       return `<section class="mini-proj">
         <${pip ? 'div' : 'a'} class="ph" ${pip ? '' : `href="#/project/${p.id}"`}><span class="dot" style="background:${PCOLORS[pi % PCOLORS.length]}"></span><span class="pn">${esc(p.name)}</span><span class="pc">${open.length}</span></${pip ? 'div' : 'a'}>
-        ${open.map((s) => miniItemHtml(s, pi)).join('') || (done.length ? '' : '<div class="mini-empty">오늘 일정 없음</div>')}
-        ${done.length ? `<button class="done-toggle" data-p="${p.id}">${exp ? '▾' : '▸'} 완료 ${done.length}개</button>${exp ? done.map((s) => miniItemHtml(s, pi)).join('') : ''}` : ''}
+        ${groupByCategory(open, p, (s) => miniItemHtml(s, pi)) || (done.length ? '' : '<div class="mini-empty">오늘 일정 없음</div>')}
+        ${done.length ? `<button class="done-toggle" data-p="${p.id}">${exp ? '▾' : '▸'} 완료 ${done.length}개</button>${exp ? groupByCategory(done, p, (s) => miniItemHtml(s, pi)) : ''}` : ''}
       </section>`;
     }).join('') || '<div class="card">아직 프로젝트가 없습니다.</div>'}
     ${pip ? '<div class="mini-foot"><span class="meta">1분마다 자동 새로고침</span></div>' : '<div class="mini-foot"><a href="#/" id="fullGrid">전체 일정표 보기</a> · <span class="meta">1분마다 자동 새로고침</span></div>'}`;
