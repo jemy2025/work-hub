@@ -140,6 +140,18 @@ async function run(fn) {
   }
 }
 
+// 기간 일정: 끝날짜(없으면 시작일)와 날짜 표시
+const endOf = (s) => s.end_date || s.date;
+function dateLabel(s) {
+  return s.end_date ? `${fmtDateLong(s.date)} ~ ${fmtDateLong(s.end_date)}` : fmtDateLong(s.date);
+}
+function rangeTag(s, d) {
+  if (!s.end_date) return '';
+  const total = Math.round((Date.parse(s.end_date) - Date.parse(s.date)) / 86400000) + 1;
+  const nth = d ? Math.round((Date.parse(d) - Date.parse(s.date)) / 86400000) + 1 : null;
+  return `<span class="tag range" title="${esc(dateLabel(s))}">${fmtMD(s.date)}~${fmtMD(s.end_date)}${nth ? ` · ${nth}/${total}일` : ''}</span>`;
+}
+
 const STATUS_LABEL = { todo: '할 일', doing: '진행 중', done: '완료' };
 const NOTE_KIND = { note: '메모', carry: '이어서 하기', done: '완료 메모', import: '이전 완료 내용' };
 
@@ -333,10 +345,12 @@ function scheduleModal({ schedule, projectId, categoryId, date, onSaved }) {
           .join('')}</select></label>
       <label class="field" id="catField"><span>카테고리</span><select name="category_id"></select></label>
       <label class="field"><span>제목</span><input type="text" name="title" value="${esc(s.title)}" required maxlength="500"></label>
-      <div class="row">
-        <label class="field"><span>날짜</span><input type="date" name="date" value="${esc(s.date || date || todayKst())}" required></label>
+      <div class="row wrap-sm">
+        <label class="field"><span>시작일</span><input type="date" name="date" value="${esc(s.date || date || todayKst())}" required></label>
+        <label class="field"><span>끝날짜 (선택)</span><input type="date" name="end_date" value="${esc(s.end_date || '')}" min="${esc(s.date || date || todayKst())}"></label>
         <label class="field"><span>시간 (선택)</span><input type="time" name="time" value="${esc(s.time || '')}"></label>
       </div>
+      <p class="meta" style="margin:-6px 0 10px">끝날짜를 넣으면 시작일부터 끝날짜까지 날마다 일정표에 보입니다. 비워 두면 하루짜리입니다.</p>
       <label class="field"><span>알림</span>
         <select name="remind">${REMIND.map(
           ([v, l]) => `<option value="${v}" ${(s.remind || 'at') === v ? 'selected' : ''}>${l}</option>`
@@ -357,7 +371,7 @@ function scheduleModal({ schedule, projectId, categoryId, date, onSaved }) {
         <button type="button" class="btn small" id="addnote">메모 남기기</button></div>
         <ul class="notes" id="notes">${(s.notes || []).map(noteHtml).join('') || '<li class="empty">아직 기록이 없습니다.</li>'}</ul></div>
       <div class="carry" id="carry" hidden>
-        <div class="row"><label class="field"><span>이어서 할 날짜</span><input type="date" id="carryDate"></label>
+        <div class="row"><label class="field"><span>${s.end_date ? '끝날짜를 이 날짜로 미루기' : '이어서 할 날짜'}</span><input type="date" id="carryDate"></label>
         <label class="field"><span>지금까지 진척율</span><input type="text" id="carryProg" disabled></label></div>
         <label class="field"><span>어디까지 했고 무엇이 남았는지 (선택)</span><textarea id="carryNote" rows="2"></textarea></label>
         <div class="foot"><span class="spacer"></span><button type="button" class="btn" id="carryCancel">취소</button><button type="button" class="btn primary" id="carryGo">이 날짜로 넘기기</button></div>
@@ -382,6 +396,12 @@ function scheduleModal({ schedule, projectId, categoryId, date, onSaved }) {
       };
       fillCats(s.category_id ?? categoryId ?? null);
       $pSel.addEventListener('change', () => fillCats(null));
+      const $start = m.querySelector('input[name=date]');
+      const $end = m.querySelector('input[name=end_date]');
+      $start.addEventListener('change', () => {
+        $end.min = $start.value;
+        if ($end.value && $end.value < $start.value) $end.value = $start.value;
+      });
       const $items = m.querySelector('#items');
       const itemRow = (it = {}) => {
         const row = document.createElement('div');
@@ -443,6 +463,7 @@ function scheduleModal({ schedule, projectId, categoryId, date, onSaved }) {
           project_id: Number(f.get('project_id')),
           title: f.get('title'),
           date: f.get('date'),
+          end_date: f.get('end_date') || null,
           time: f.get('time') || null,
           remind: f.get('remind'),
           content: f.get('content'),
@@ -482,7 +503,8 @@ function scheduleModal({ schedule, projectId, categoryId, date, onSaved }) {
       };
       const $carry = m.querySelector('#carry');
       m.querySelector('#carryOpen')?.addEventListener('click', () => {
-        const base = s.date > todayKst() ? s.date : todayKst();
+        const cur = s.end_date || s.date;
+        const base = cur > todayKst() ? cur : todayKst();
         m.querySelector('#carryDate').value = addDays(base, 1);
         m.querySelector('#carryProg').value = `${syncProgress()}%`;
         $carry.hidden = false;
@@ -534,7 +556,7 @@ function listModal(title, list, onSaved) {
     `<h3>${esc(title)}</h3>
      ${list.length ? `<ul class="list">${list.map((s) => `<li class="item pick" data-s="${s.id}"><div class="main">
         <div class="ttl">${esc(s.title)} ${itemProgress(s)}</div>
-        <div class="meta">${esc(s.project_name)} · ${fmtDateLong(s.date)}${s.time ? ' ' + s.time : ''}</div></div></li>`).join('')}</ul>`
+        <div class="meta">${esc(s.project_name)} · ${dateLabel(s)}${s.time ? ' ' + s.time : ''}</div></div></li>`).join('')}</ul>`
        : '<div class="empty">없습니다.</div>'}
      <div class="foot"><span class="spacer"></span><button class="btn" id="close">닫기</button></div>`,
     (m) => {
@@ -635,8 +657,8 @@ function groupByCategory(list, project, render) {
   return out.join('');
 }
 
-function scheduleCard(s, today) {
-  const overdue = !s.done && s.date < today;
+function scheduleCard(s, today, d) {
+  const overdue = !s.done && endOf(s) < today;
   const items = s.items || [];
   const shown = s.done ? [] : items.slice(0, 5);
   return `<div class="sc ${s.done ? 'is-done' : overdue ? 'is-overdue' : s.status === 'doing' ? 'is-doing' : 'is-open'}" data-s="${s.id}" title="${esc(s.content)}">
@@ -644,7 +666,7 @@ function scheduleCard(s, today) {
       <input type="checkbox" class="cb" ${s.done ? 'checked' : ''} aria-label="완료">
       <div class="sc-body">
         <div class="sc-title">${esc(s.title)}</div>
-        <div class="sc-meta">${s.time ? `<span class="sc-time">${s.time}</span>` : ''}${s.status === 'doing' ? `<span class="tag doing">진행 중 ${s.progress_effective}%</span>` : ''}${overdue ? '<span class="tag warn">밀림</span>' : ''}${(s.notes || []).some((n) => n.kind === 'carry') ? '<span class="tag" title="다른 날에서 이어온 일정">↪ 이어짐</span>' : ''}${itemProgress(s)}${s.created_by === 'claude' ? '<span class="tag">Claude</span>' : ''}${(s.notes || []).length ? `<span class="tag" title="진행 기록">메모 ${s.notes.length}</span>` : ''}</div>
+        <div class="sc-meta">${s.time ? `<span class="sc-time">${s.time}</span>` : ''}${rangeTag(s, d)}${s.status === 'doing' ? `<span class="tag doing">진행 중 ${s.progress_effective}%</span>` : ''}${overdue ? '<span class="tag warn">밀림</span>' : ''}${(s.notes || []).some((n) => n.kind === 'carry') ? '<span class="tag" title="다른 날에서 이어온 일정">↪ 이어짐</span>' : ''}${itemProgress(s)}${s.created_by === 'claude' ? '<span class="tag">Claude</span>' : ''}${(s.notes || []).length ? `<span class="tag" title="진행 기록">메모 ${s.notes.length}</span>` : ''}</div>
         ${progressBar(s)}
       </div>
     </div>
@@ -687,7 +709,7 @@ async function renderGrid() {
   const [allProjects, allSchedules, allOverdue, allToday] = await Promise.all([
     loadProjects(),
     api('GET', `/schedules?from=${start}&to=${end}`),
-    api('GET', `/schedules?to=${addDays(today, -1)}&include_done=0`),
+    api('GET', `/schedules?end_before=${today}&include_done=0`),
     api('GET', `/schedules?from=${today}&to=${today}&include_done=0`),
   ]);
   const projects = visibleProjects(allProjects);
@@ -727,7 +749,12 @@ async function renderGrid() {
   const colKey = (s, p) => (split(p) ? (s.category_id ? String(s.category_id) : 'none') : 'all');
   const pById = Object.fromEntries(projects.map((p) => [p.id, p]));
   const byKey = {};
-  for (const s of schedules) (byKey[`${s.project_id}|${colKey(s, pById[s.project_id])}|${s.date}`] ||= []).push(s);
+  for (const s of schedules) {
+    // 기간 일정은 시작일부터 끝날짜까지 보이는 날마다 넣는다.
+    for (let d = s.date < start ? start : s.date; d <= endOf(s) && d <= end; d = addDays(d, 1)) {
+      (byKey[`${s.project_id}|${colKey(s, pById[s.project_id])}|${d}`] ||= []).push(s);
+    }
+  }
   const openCount = {};
   for (const s of schedules) if (!s.done) openCount[s.project_id] = (openCount[s.project_id] || 0) + 1;
   const days = Array.from({ length: state.gridDays }, (_, i) => addDays(start, i));
@@ -759,7 +786,7 @@ async function renderGrid() {
             const open = list.filter((s) => !s.done);
             const done = list.filter((s) => s.done);
             const expanded = state.openDone.has(key);
-            const draw = (arr) => (c.merged ? groupByCategory(arr, c.p, (x) => scheduleCard(x, today)) : arr.map((x) => scheduleCard(x, today)).join(''));
+            const draw = (arr) => (c.merged ? groupByCategory(arr, c.p, (x) => scheduleCard(x, today, d)) : arr.map((x) => scheduleCard(x, today, d)).join(''));
             return `<td class="cell ${c.label ? 'cat-cell' : ''} ${c.merged ? 'merged-cell' : ''} ${cols.find((x) => x.p.id === c.p.id) === c ? 'p-start' : ''} ${projects.indexOf(c.p) % 2 ? 'alt' : ''}" data-p="${c.p.id}" data-c="${c.cat ? c.cat.id : ''}" data-d="${d}" style="--pc:${c.pc}">${draw(open)}${
               done.length
                 ? `<button class="done-toggle" data-key="${key}">${expanded ? '▾' : '▸'} 완료 ${done.length}개</button>${expanded ? `<div class="done-list">${draw(done)}</div>` : ''}`
@@ -861,12 +888,12 @@ async function renderProject(pid) {
   const reload = () => renderProject(pid);
 
   const schedItem = (s) => {
-    const overdue = !s.done && s.date < today;
+    const overdue = !s.done && endOf(s) < today;
     return `<li class="item ${s.done ? 'done' : ''}" data-s="${s.id}">
       <input type="checkbox" ${s.done ? 'checked' : ''} aria-label="완료">
       <div class="main">
         <div class="ttl">${s.category_name ? `<span class="cat-tag">${esc(s.category_name)}</span>` : ''}${esc(s.title)} ${itemProgress(s)}${s.status === 'doing' ? `<span class="badge doing">진행 중 ${s.progress_effective}%</span>` : ''}${overdue ? '<span class="badge warn">지남</span>' : ''}${s.created_by === 'claude' ? '<span class="badge">Claude</span>' : ''}</div>
-        <div class="meta">${fmtDateLong(s.date)}${s.time ? ' ' + s.time : ''} · 알림 ${REMIND_LABEL[s.remind] || ''}</div>
+        <div class="meta">${dateLabel(s)}${s.time ? ' ' + s.time : ''} · 알림 ${REMIND_LABEL[s.remind] || ''}</div>
         ${s.content ? `<div class="desc">${esc(s.content)}</div>` : ''}
         ${(s.items || []).length ? `<ul class="sublist">${s.items.map((it) => `<li><label class="check"><input type="checkbox" data-item="${it.id}" ${it.done ? 'checked' : ''}>${it.time ? `<span class="t">${it.time}</span>` : ''}<span class="${it.done ? 'ttl-done' : ''}">${esc(it.title)}</span></label></li>`).join('')}</ul>` : ''}
         ${progressBar(s)}
@@ -1099,7 +1126,7 @@ function miniItemHtml(s, pcol) {
       <input type="checkbox" class="cb" ${s.done ? 'checked' : ''} aria-label="완료">
       <div class="mi-body">
         <div class="mi-title">${s.time ? `<b>${s.time}</b> ` : ''}${esc(s.title)}</div>
-        ${!s.done && (s.status === 'doing' || (s.items || []).length) ? `<div class="mi-meta">${s.status === 'doing' ? `<span class="tag doing">진행 중 ${s.progress_effective}%</span>` : ''}${itemProgress(s)}</div>${progressBar(s)}` : ''}
+        ${!s.done && (s.status === 'doing' || (s.items || []).length || s.end_date) ? `<div class="mi-meta">${rangeTag(s, todayKst())}${s.status === 'doing' ? `<span class="tag doing">진행 중 ${s.progress_effective}%</span>` : ''}${itemProgress(s)}</div>${progressBar(s)}` : ''}
         ${!s.done && (s.items || []).length ? `<ul class="sc-items mi-items">${s.items.map((it) => `<li class="${it.done ? 'done' : ''}"><input type="checkbox" class="cb sm" data-item="${it.id}" ${it.done ? 'checked' : ''} aria-label="세부 일정 완료"><span>${it.time ? `<b>${it.time}</b> ` : ''}${esc(it.title)}</span></li>`).join('')}</ul>` : ''}
       </div>
     </div>`;
@@ -1110,7 +1137,7 @@ async function loadMiniData() {
   const [projects, todays, overdue] = await Promise.all([
     loadProjects(),
     api('GET', `/schedules?from=${today}&to=${today}`),
-    api('GET', `/schedules?to=${addDays(today, -1)}&include_done=0`),
+    api('GET', `/schedules?end_before=${today}&include_done=0`),
   ]);
   const shown = visibleProjects(projects);
   const keepS = (x) => visibleSchedule(x, shown);
@@ -1342,7 +1369,7 @@ async function renderTrash() {
             .map(
               (s) => `<li class="item" data-s="${s.id}"><div class="main">
                 <div class="ttl">${esc(s.title)} ${itemProgress(s)}</div>
-                <div class="meta">${esc(s.project_name)} · ${fmtDateLong(s.date)}${s.time ? ' ' + s.time : ''} · 지운 때 ${fmtStamp(s.deleted_at)}</div>
+                <div class="meta">${esc(s.project_name)} · ${dateLabel(s)}${s.time ? ' ' + s.time : ''} · 지운 때 ${fmtStamp(s.deleted_at)}</div>
                 ${s.content ? `<div class="desc">${esc(s.content)}</div>` : ''}
               </div><div class="acts">
                 <button class="btn small primary" data-restore>되살리기</button>
@@ -1471,6 +1498,7 @@ const CLAUDE_GUIDE_TEMPLATE = `[Work Hub 가이드]
 
 2. 작업 중
 - 날짜가 정해진 할 일이 생기면 add_schedule로 그 프로젝트에 일정을 등록하라. 날짜와 시간은 한국 시간 기준이다.
+- 여러 날에 걸친 일은 date(시작일)와 end_date(끝날짜)를 넣어 기간 일정으로 등록하라.
 - 프로젝트에 카테고리(예: 카페24, Shopify)가 있으면 일정을 넣을 때 category를 지정하라. 제목 앞에 [카테고리]를 붙이지 마라. 새 카테고리가 필요하면 먼저 나에게 확인하고 create_category로 만든다.
 - 일정 안에 여러 단계가 있으면 세부 일정(체크리스트, 시간은 선택)으로 넣어라. 새 일정이면 add_schedule의 items로, 이미 있는 일정이면 add_schedule_items로 넣는다.
 - 일정을 시작하면 update_schedule로 상태를 진행 중(doing)으로 바꾸고, 진척율(progress, %)을 갱신하라. 세부 일정이 있는 일정은 체크한 비율로 진척율이 자동 계산된다.

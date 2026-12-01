@@ -15,6 +15,7 @@ const INSTRUCTIONS = `이 서버는 사용자의 개인 일정·프로젝트 관
 - 프로젝트 안에 카테고리(예: 카페24, Shopify)가 있으면 일정에 category를 지정하세요. 제목 앞에 [카테고리]를 붙이지 마세요.
 - 일정은 할 일 → 진행 중 → 완료 상태와 진척율(%)이 있습니다. 진행하면서 update_schedule로 상태·진척율을 바꾸고, add_schedule_note로 진행 메모를 남기세요.
 - 그날 다 못 끝낸 일정은 carry_over_schedule로 다른 날짜로 넘기세요. 끝낸 일정은 complete_schedule로 완료 처리하고 무엇을 했는지 기록하세요.
+- 여러 날에 걸친 일은 date(시작일)와 end_date(끝날짜)로 기간 일정을 만드세요.
 - 날짜와 시간은 모두 한국 시간(KST) 기준입니다. 날짜는 YYYY-MM-DD, 시간은 HH:MM(24시간제)입니다.
 - 일정은 delete_schedule로 휴지통에 보낼 수 있습니다. 사용자는 사이트의 휴지통에서 되살릴 수 있습니다. 영구 삭제와 계정 정보는 이 서버로 다룰 수 없습니다.`;
 
@@ -108,7 +109,8 @@ const TOOLS = [
       properties: {
         project: projectArg,
         title: { type: 'string', description: '일정 제목' },
-        date: { type: 'string', description: '날짜 YYYY-MM-DD (KST)' },
+        date: { type: 'string', description: '날짜 YYYY-MM-DD (KST). 기간 일정이면 시작일' },
+        end_date: { type: 'string', description: '기간 일정의 끝날짜 YYYY-MM-DD (선택). 비우면 하루짜리' },
         time: { type: 'string', description: '시간 HH:MM (KST, 24시간제). 생략 가능' },
         content: { type: 'string', description: '일정 내용' },
         remind: remindArg,
@@ -130,7 +132,8 @@ const TOOLS = [
         project: { ...projectArg, description: '다른 프로젝트로 옮길 때만' },
         category: { type: 'string', description: '카테고리 이름. 빈 문자열이면 카테고리를 뺍니다.' },
         title: { type: 'string' },
-        date: { type: 'string', description: 'YYYY-MM-DD' },
+        date: { type: 'string', description: '시작일 YYYY-MM-DD. 시작일만 바꾸면 기간 길이는 그대로 유지' },
+        end_date: { type: 'string', description: '끝날짜 YYYY-MM-DD, 빈 문자열이면 하루짜리로' },
         time: { type: 'string', description: 'HH:MM 또는 빈 문자열' },
         content: { type: 'string' },
         remind: remindArg,
@@ -165,7 +168,7 @@ const TOOLS = [
   },
   {
     name: 'carry_over_schedule',
-    description: '그날 다 못 끝낸 일정을 다른 날짜로 넘겨 이어서 합니다. 넘기기 전 날짜, 그때의 진척율, 메모가 기록으로 남고 상태는 진행 중이 됩니다.',
+    description: '다 못 끝낸 일정을 다른 날짜로 넘겨 이어서 합니다. 하루짜리는 날짜를 옮기고, 기간 일정은 끝날짜를 to_date로 미룹니다. 넘기기 전 날짜, 그때의 진척율, 메모가 기록으로 남고 상태는 진행 중이 됩니다.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -226,6 +229,7 @@ function fmtSchedule(s) {
     category: s.category_name || null,
     title: s.title,
     date: s.date,
+    end_date: s.end_date || null,
     time: s.time,
     content: s.content,
     status: STATUS[s.status] || s.status,
@@ -303,8 +307,9 @@ async function callTool(db, name, a = {}) {
     case 'get_project_briefing': {
       const p = await resolveProject(db, a.project);
       const all = await listSchedules(db, { project_id: p.id });
-      const overdue = all.filter((s) => !s.done && s.date < today);
-      const upcoming = all.filter((s) => s.date >= today && s.date <= addDays(today, 14));
+      const endOf = (s) => s.end_date || s.date;
+      const overdue = all.filter((s) => !s.done && endOf(s) < today);
+      const upcoming = all.filter((s) => endOf(s) >= today && s.date <= addDays(today, 14));
       const recentDone = all
         .filter((s) => s.done)
         .sort((x, y) => String(y.done_at).localeCompare(String(x.done_at)))
@@ -356,7 +361,7 @@ async function callTool(db, name, a = {}) {
       const p = await resolveProject(db, a.project);
       const s = await createSchedule(
         db,
-        { project_id: p.id, title: a.title, date: a.date, time: a.time, content: a.content, remind: a.remind, status: a.status, progress: a.progress, category_id: await resolveCategory(db, p, a.category) },
+        { project_id: p.id, title: a.title, date: a.date, end_date: a.end_date, time: a.time, content: a.content, remind: a.remind, status: a.status, progress: a.progress, category_id: await resolveCategory(db, p, a.category) },
         BY
       );
       if (Array.isArray(a.items) && a.items.length) {
@@ -368,7 +373,7 @@ async function callTool(db, name, a = {}) {
     case 'update_schedule': {
       if (!Number.isInteger(a.schedule_id)) throw new UserError('schedule_id(정수)가 필요합니다.');
       const patch = {};
-      for (const f of ['title', 'date', 'time', 'content', 'remind', 'done', 'status', 'progress', 'note']) {
+      for (const f of ['title', 'date', 'end_date', 'time', 'content', 'remind', 'done', 'status', 'progress', 'note']) {
         if (a[f] !== undefined) patch[f] = a[f];
       }
       if (a.project !== undefined) patch.project_id = (await resolveProject(db, a.project)).id;

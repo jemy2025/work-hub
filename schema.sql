@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS schedules (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   title TEXT NOT NULL,
-  date TEXT NOT NULL,            -- YYYY-MM-DD (한국 시간)
+  date TEXT NOT NULL,            -- YYYY-MM-DD (한국 시간), 기간 일정이면 시작일
+  end_date TEXT,                 -- 기간 일정의 끝날짜 (하루짜리면 NULL)
   time TEXT,                     -- HH:MM (한국 시간), 없으면 NULL
   content TEXT NOT NULL DEFAULT '',
   done INTEGER NOT NULL DEFAULT 0,

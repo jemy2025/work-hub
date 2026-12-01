@@ -627,3 +627,4 @@ main.mini { padding: 10px 10px 16px; }
 .sw.on { border-color: var(--text); }
 .sw.custom { position: relative; display: inline-grid; place-content: center; background: var(--surface-2); color: var(--muted); font-size: 13px; font-weight: 700; overflow: hidden; }
 .sw.custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; border: 0; padding: 0; }
+.tag.range { color: var(--text); background: var(--surface-2); font-variant-numeric: tabular-nums; }

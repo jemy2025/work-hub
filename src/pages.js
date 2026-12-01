@@ -132,6 +132,7 @@ async function api(req, env, url) {
         to: q.get('to') || undefined,
         project_id: q.get('project_id') ? id(q.get('project_id')) : undefined,
         include_done: q.get('include_done') !== '0',
+        end_before: q.get('end_before') || undefined,
       })
     );
   }

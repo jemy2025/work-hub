@@ -248,11 +248,16 @@ export async function carryOver(db, id, { to_date, progress, note }, by) {
   if (!s) throw new UserError(`일정을 찾을 수 없습니다: id ${id}`);
   if (s.status === 'done') throw new UserError('완료한 일정은 이어서 할 수 없습니다. 먼저 상태를 바꾸세요.');
   const to = normDate(to_date);
-  if (to === s.date) throw new UserError('지금과 같은 날짜입니다. 다른 날짜를 고르세요.');
-  const patch = { date: to, status: s.status === 'todo' ? 'doing' : s.status };
+  // 기간이 있는 일정은 끝날짜를 미루고, 하루짜리는 날짜를 옮긴다.
+  const ranged = !!s.end_date;
+  const from = ranged ? s.end_date : s.date;
+  if (to === from) throw new UserError('지금과 같은 날짜입니다. 다른 날짜를 고르세요.');
+  if (ranged && to < s.date) throw new UserError(`새 끝날짜(${to})가 시작일(${s.date})보다 앞입니다.`);
+  const patch = ranged ? { end_date: to } : { date: to };
+  patch.status = s.status === 'todo' ? 'doing' : s.status;
   if (progress !== undefined && progress !== null && progress !== '') patch.progress = progress;
   const u = await updateSchedule(db, id, patch, by);
-  await addNote(db, id, { kind: 'carry', body: note ?? '', progress: u.progress_effective, from_date: s.date, to_date: to }, by);
+  await addNote(db, id, { kind: 'carry', body: note ?? '', progress: u.progress_effective, from_date: from, to_date: to }, by);
   return getSchedule(db, id);
 }
 
@@ -319,12 +324,30 @@ function normProgress(v) {
   return n;
 }
 
+function daysBetween(a, b) {
+  return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
+}
+function shiftDate(d, n) {
+  const t = new Date(d + 'T00:00:00Z');
+  t.setUTCDate(t.getUTCDate() + n);
+  return t.toISOString().slice(0, 10);
+}
+// 끝날짜: 비우면 하루짜리(NULL), 시작일과 같아도 NULL, 시작일보다 앞이면 오류
+function normEndDate(v, start) {
+  if (v === undefined) return undefined;
+  if (v === null || String(v).trim() === '') return null;
+  const e = normDate(v);
+  if (e < start) throw new UserError(`끝날짜(${e})가 시작일(${start})보다 앞입니다.`);
+  return e === start ? null : e;
+}
+
 export async function createSchedule(db, input, by) {
   const project = await getProject(db, input.project_id);
   if (!project) throw new UserError('프로젝트를 찾을 수 없습니다.');
   const title = cleanText(input.title, 500).trim();
   if (!title) throw new UserError('일정 제목이 비어 있습니다.');
   const date = normDate(input.date);
+  const endDate = normEndDate(input.end_date, date) ?? null;
   const time = normTime(input.time);
   const remind = normRemind(input.remind);
   let status = normStatus(input.status) ?? (input.done ? 'done' : 'todo');
@@ -335,13 +358,13 @@ export async function createSchedule(db, input, by) {
   const ts = nowIso();
   const row = await db
     .prepare(
-      `INSERT INTO schedules (project_id, title, date, time, content, done, done_note, done_at, remind, notify_at, notified, created_by, created_at, updated_at, status, progress, category_id)
-       VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
+      `INSERT INTO schedules (project_id, title, date, time, content, done, done_note, done_at, remind, notify_at, notified, created_by, created_at, updated_at, status, progress, category_id, end_date)
+       VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
     )
     .bind(
       project.id, title, date, time, cleanText(input.content), done,
       done ? ts : null, remind, notifyAt, notifiedFlag(notifyAt), by, ts, ts, status, progress,
-      await checkCategory(db, project.id, input.category_id)
+      await checkCategory(db, project.id, input.category_id), endDate
     )
     .first();
   const memo = cleanText(input.done_note ?? input.note).trim();
@@ -367,7 +390,12 @@ export async function updateSchedule(db, id, patch, by = 'web') {
     const ok = await db.prepare('SELECT id FROM categories WHERE id = ? AND project_id = ?').bind(next.category_id, next.project_id).first();
     if (!ok) next.category_id = null;
   }
-  if (patch.date !== undefined) next.date = normDate(patch.date);
+  if (patch.date !== undefined) {
+    next.date = normDate(patch.date);
+    // 시작일만 옮기면 기간 길이는 그대로 두고 끝날짜도 함께 옮긴다.
+    if (patch.end_date === undefined && s.end_date) next.end_date = shiftDate(s.end_date, daysBetween(s.date, next.date));
+  }
+  if (patch.end_date !== undefined) next.end_date = normEndDate(patch.end_date, next.date);
   if (patch.time !== undefined) next.time = normTime(patch.time);
   if (patch.remind !== undefined) next.remind = normRemind(patch.remind);
   if (patch.content !== undefined) next.content = cleanText(patch.content);
@@ -389,11 +417,11 @@ export async function updateSchedule(db, id, patch, by = 'web') {
   }
   await db
     .prepare(
-      `UPDATE schedules SET project_id=?, title=?, date=?, time=?, content=?, done=?, done_at=?, remind=?, notify_at=?, notified=?, updated_at=?, status=?, progress=?, category_id=? WHERE id=?`
+      `UPDATE schedules SET project_id=?, title=?, date=?, time=?, content=?, done=?, done_at=?, remind=?, notify_at=?, notified=?, updated_at=?, status=?, progress=?, category_id=?, end_date=? WHERE id=?`
     )
     .bind(
       next.project_id, next.title, next.date, next.time, next.content, next.done,
-      next.done_at, next.remind, next.notify_at, next.notified, nowIso(), next.status, next.progress, next.category_id ?? null, id
+      next.done_at, next.remind, next.notify_at, next.notified, nowIso(), next.status, next.progress, next.category_id ?? null, next.end_date ?? null, id
     )
     .run();
   const memo = cleanText(patch.done_note ?? patch.note).trim();
@@ -401,11 +429,13 @@ export async function updateSchedule(db, id, patch, by = 'web') {
   return getSchedule(db, id);
 }
 
-export async function listSchedules(db, { from, to, project_id, include_done = true } = {}) {
+// 기간이 있는 일정은 시작일~끝날짜가 조회 기간과 겹치면 나온다.
+export async function listSchedules(db, { from, to, project_id, include_done = true, end_before } = {}) {
   const where = ['s.deleted_at IS NULL'];
   const vals = [];
-  if (from) { where.push('s.date >= ?'); vals.push(normDate(from)); }
+  if (from) { where.push('COALESCE(s.end_date, s.date) >= ?'); vals.push(normDate(from)); }
   if (to) { where.push('s.date <= ?'); vals.push(normDate(to)); }
+  if (end_before) { where.push('COALESCE(s.end_date, s.date) < ?'); vals.push(normDate(end_before)); }
   if (project_id) { where.push('s.project_id = ?'); vals.push(project_id); }
   if (!include_done) where.push('s.done = 0');
   const sql = `SELECT s.*, p.name AS project_name, c.name AS category_name FROM schedules s JOIN projects p ON p.id = s.project_id LEFT JOIN categories c ON c.id = s.category_id
