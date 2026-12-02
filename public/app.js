@@ -1121,11 +1121,11 @@ function setMiniFold(pid, collapsed) {
   try { localStorage.setItem('wh_mini_fold', JSON.stringify(prefs)); } catch {}
 }
 
-function miniItemHtml(s, pcol) {
-  return `<div class="mi ${s.done ? 'is-done' : s.status === 'doing' ? 'is-doing' : ''}" data-s="${s.id}" style="--pc:${pcol}">
+function miniItemHtml(s, pcol, over = false) {
+  return `<div class="mi ${s.done ? 'is-done' : over ? 'is-overdue' : s.status === 'doing' ? 'is-doing' : ''}" data-s="${s.id}" style="--pc:${pcol}">
       <input type="checkbox" class="cb" ${s.done ? 'checked' : ''} aria-label="완료">
       <div class="mi-body">
-        <div class="mi-title">${s.time ? `<b>${s.time}</b> ` : ''}${esc(s.title)}</div>
+        <div class="mi-title">${s.time ? `<b>${s.time}</b> ` : ''}${esc(s.title)}${over ? ` <span class="tag warn">밀림 · ${fmtMD(endOf(s))}</span>` : ''}</div>
         ${!s.done && (s.status === 'doing' || (s.items || []).length || s.end_date) ? `<div class="mi-meta">${rangeTag(s, todayKst())}${s.status === 'doing' ? `<span class="tag doing">진행 중 ${s.progress_effective}%</span>` : ''}${itemProgress(s)}</div>${progressBar(s)}` : ''}
         ${!s.done && (s.items || []).length ? `<ul class="sc-items mi-items">${s.items.map((it) => `<li class="${it.done ? 'done' : ''}"><input type="checkbox" class="cb sm" data-item="${it.id}" ${it.done ? 'checked' : ''} aria-label="세부 일정 완료"><span>${it.time ? `<b>${it.time}</b> ` : ''}${esc(it.title)}</span></li>`).join('')}</ul>` : ''}
       </div>
@@ -1148,6 +1148,8 @@ function miniHtml({ today, projects, todays, overdue, allProjects }, { pip = fal
   state.miniOpenDone ||= new Set();
   const byP = {};
   for (const s of todays) (byP[s.project_id] ||= []).push(s);
+  const overP = {};
+  for (const s of overdue) (overP[s.project_id] ||= []).push(s);
   const openTotal = todays.filter((s) => !s.done).length;
   return `
     ${pip ? `<div class="pip-bar">
@@ -1155,9 +1157,8 @@ function miniHtml({ today, projects, todays, overdue, allProjects }, { pip = fal
       <button class="btn small" id="pipToggle" title="${pipCollapsed() ? '펼치기' : '접기'}">${pipCollapsed() ? '▾' : '접기 ▴'}</button></div>` : ''}
     <div class="mini-head">
       <div><div class="mini-date">${fmtMD(today)} <span>${DOW[dow(today)]}요일</span></div>
-      <div class="meta">오늘 남은 일 ${openTotal}개</div></div>
+      <div class="meta">오늘 남은 일 ${openTotal}개${overdue.length ? ` · <span class="warn-t">밀린 일 ${overdue.length}개</span>` : ''}</div></div>
       <span class="spacer"></span>
-      ${overdue.length ? `<button class="pill warn" id="miniOver"><span class="pill-n">${overdue.length}</span>밀린 일</button>` : ''}
       ${!pip && 'documentPictureInPicture' in window ? '<button class="btn" id="pinTop" title="다른 프로그램 위에 항상 떠 있는 작은 창으로 엽니다">📌 항상 위</button>' : ''}
       <button class="btn icon" id="miniView" title="보기 설정: 볼 프로젝트·카테고리 고르기" aria-label="보기 설정">⚙</button>
       <button class="btn icon" id="miniAdd" title="오늘 일정 추가" aria-label="오늘 일정 추가">+</button>
@@ -1169,15 +1170,17 @@ function miniHtml({ today, projects, todays, overdue, allProjects }, { pip = fal
       const open = list.filter((s) => !s.done);
       const done = list.filter((s) => s.done);
       const exp = state.miniOpenDone.has(p.id);
-      const collapsed = miniSectionCollapsed(p.id, open.length, done.length);
-      const summary = open.length ? `남은 ${open.length}` : done.length ? `✓ 모두 완료 ${done.length}` : '일정 없음';
+      const over = (overP[p.id] || []).sort((a, b) => endOf(a).localeCompare(endOf(b)));
+      const openN = open.length + over.length;
+      const collapsed = miniSectionCollapsed(p.id, openN, done.length);
+      const summary = openN ? `남은 ${openN}${over.length ? ` (밀림 ${over.length})` : ''}` : done.length ? `✓ 모두 완료 ${done.length}` : '일정 없음';
       return `<section class="mini-proj ${collapsed ? 'is-collapsed' : ''}">
         <div class="ph mini-ph" data-fold="${p.id}" role="button" tabindex="0" aria-expanded="${!collapsed}" title="${collapsed ? '펼치기' : '접기'}">
           <span class="fold">${collapsed ? '▸' : '▾'}</span><span class="dot" style="background:${pcol}"></span><span class="pn">${esc(p.name)}</span>
-          <span class="pc ${!open.length && done.length ? 'all-done' : ''}">${collapsed ? summary : open.length}</span>
+          <span class="pc ${!openN && done.length ? 'all-done' : over.length ? 'has-over' : ''}">${collapsed ? summary : openN}</span>
           ${pip ? '' : `<a class="goto" href="#/project/${p.id}" title="프로젝트 화면 열기" aria-label="프로젝트 화면 열기">↗</a>`}
         </div>
-        ${collapsed ? '' : `${groupByCategory(open, p, (s) => miniItemHtml(s, pcol)) || (done.length ? '' : '<div class="mini-empty">오늘 일정 없음</div>')}
+        ${collapsed ? '' : `${over.length ? `<div class="sub-h over-h">밀린 일</div>${over.map((s) => miniItemHtml(s, pcol, true)).join('')}${open.length ? '<div class="sub-h">오늘</div>' : ''}` : ''}${groupByCategory(open, p, (s) => miniItemHtml(s, pcol)) || (done.length || over.length ? '' : '<div class="mini-empty">오늘 일정 없음</div>')}
         ${done.length ? `<button class="done-toggle" data-p="${p.id}">${exp ? '▾' : '▸'} 완료 ${done.length}개</button>${exp ? groupByCategory(done, p, (s) => miniItemHtml(s, pcol)) : ''}` : ''}`}
       </section>`;
     }).join('') || '<div class="card">아직 프로젝트가 없습니다.</div>'}
@@ -1187,7 +1190,6 @@ function miniHtml({ today, projects, todays, overdue, allProjects }, { pip = fal
 function bindMini(root, data, rerender) {
   const { today, todays, overdue } = data;
   const all = Object.fromEntries([...todays, ...overdue].map((s) => [s.id, s]));
-  root.querySelector('#miniOver')?.addEventListener('click', () => listModal('밀린 일 (지난 날짜, 미완료)', overdue, rerender));
   root.querySelector('#miniAdd').onclick = () => scheduleModal({ date: today, onSaved: rerender });
   root.querySelector('#miniView').onclick = () => viewSettingsModal(data.allProjects || state.projects, refreshAllMini);
   root.querySelector('#fullGrid')?.addEventListener('click', () => { state.forceGrid = true; });
