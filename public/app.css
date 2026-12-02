@@ -634,3 +634,16 @@ main.mini { padding: 10px 10px 16px; }
 .mi.is-overdue::before { background: var(--warn) !important; }
 .mini-ph .pc.has-over { color: var(--warn); background: var(--warn-soft); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .dot { box-shadow: 0 0 0 1.5px rgba(255,255,255,.55); } }
+
+/* ===== 밀림 = 주황색 (모든 화면에서 같게) ===== */
+:root { --over: #fd7e14; --over-ink: #ffffff; }
+.tag.warn, .badge.warn { background: var(--over) !important; color: var(--over-ink) !important; font-weight: 700; }
+.sc.is-overdue, .mi.is-overdue { border-color: var(--over) !important; box-shadow: inset 0 0 0 1px var(--over); }
+.sc.is-overdue::before, .mi.is-overdue::before,
+:root:not([data-theme="light"]) .sc.is-overdue::before, :root:not([data-theme="light"]) .mi.is-overdue::before { background: var(--over) !important; }
+.sc.is-overdue { background: color-mix(in srgb, var(--over) 10%, var(--surface)) !important; }
+.sub-h.over-h { color: var(--over) !important; }
+.sub-h.over-h::before { background: var(--over) !important; }
+.warn-t { color: var(--over) !important; }
+.mini-ph .pc.has-over { background: var(--over) !important; color: var(--over-ink) !important; }
+.pill.warn .pill-n { background: var(--over) !important; color: var(--over-ink) !important; }
