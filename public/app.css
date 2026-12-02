@@ -647,3 +647,7 @@ main.mini { padding: 10px 10px 16px; }
 .warn-t { color: var(--over) !important; }
 .mini-ph .pc.has-over { background: var(--over) !important; color: var(--over-ink) !important; }
 .pill.warn .pill-n { background: var(--over) !important; color: var(--over-ink) !important; }
+.mini-ph .pc + .pc { margin-left: 0; }
+.mini-ph .pc.has-over { margin-left: auto; }
+.mini-ph .pc.has-over + .pc, .mini-ph .pn + .pc:not(.has-over) { margin-left: auto; }
+.mini-ph .pc.has-over + .pc { margin-left: 4px; }

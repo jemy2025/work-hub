@@ -1173,11 +1173,12 @@ function miniHtml({ today, projects, todays, overdue, allProjects }, { pip = fal
       const over = (overP[p.id] || []).sort((a, b) => endOf(a).localeCompare(endOf(b)));
       const openN = open.length + over.length;
       const collapsed = miniSectionCollapsed(p.id, openN, done.length);
-      const summary = openN ? `남은 ${openN}${over.length ? ` (밀림 ${over.length})` : ''}` : done.length ? `✓ 모두 완료 ${done.length}` : '일정 없음';
       return `<section class="mini-proj ${collapsed ? 'is-collapsed' : ''}">
         <div class="ph mini-ph" data-fold="${p.id}" role="button" tabindex="0" aria-expanded="${!collapsed}" title="${collapsed ? '펼치기' : '접기'}">
           <span class="fold">${collapsed ? '▸' : '▾'}</span><span class="dot" style="background:${pcol}"></span><span class="pn">${esc(p.name)}</span>
-          <span class="pc ${!openN && done.length ? 'all-done' : over.length ? 'has-over' : ''}">${collapsed ? summary : openN}</span>
+          ${over.length ? `<span class="pc has-over" title="밀린 일">밀림 ${over.length}</span>` : ''}
+          ${open.length ? `<span class="pc" title="오늘 남은 일">오늘 ${open.length}</span>` : ''}
+          ${!openN ? `<span class="pc ${done.length ? 'all-done' : ''}">${done.length ? `✓ 모두 완료 ${done.length}` : '일정 없음'}</span>` : ''}
           ${pip ? '' : `<a class="goto" href="#/project/${p.id}" title="프로젝트 화면 열기" aria-label="프로젝트 화면 열기">↗</a>`}
         </div>
         ${collapsed ? '' : `${over.length ? `<div class="sub-h over-h">밀린 일</div>${over.map((s) => miniItemHtml(s, pcol, true)).join('')}${open.length ? '<div class="sub-h">오늘</div>' : ''}` : ''}${groupByCategory(open, p, (s) => miniItemHtml(s, pcol)) || (done.length || over.length ? '' : '<div class="mini-empty">오늘 일정 없음</div>')}
