@@ -692,6 +692,7 @@ async function renderGrid() {
       </div>
       <div class="summary" id="summary"></div>
       <div class="actions">
+        <button class="btn icon" id="boardRefresh" title="새로고침" aria-label="새로고침">⟳</button>
         <button class="btn" id="newp">+ 프로젝트</button>
         <button class="btn primary" id="news">+ 일정</button>
       </div>
@@ -703,6 +704,7 @@ async function renderGrid() {
   main.querySelector('#prev').onclick = () => { state.freshGrid = true; state.gridStart = addDays(state.gridStart, -7); renderGrid(); };
   main.querySelector('#next').onclick = () => { state.freshGrid = true; state.gridStart = addDays(state.gridStart, 7); renderGrid(); };
   main.querySelector('#today').onclick = () => { state.freshGrid = true; state.gridStart = mondayOf(todayKst()); renderGrid(); };
+  main.querySelector('#boardRefresh').onclick = () => location.reload();
   main.querySelector('#newp').onclick = () => projectNameModal({ onSaved: () => renderGrid() });
   main.querySelector('#news').onclick = () => scheduleModal({ onSaved: renderGrid });
 
@@ -1160,13 +1162,11 @@ function miniHtml({ today, projects, todays, overdue, allProjects }, { pip = fal
       <div class="meta">오늘 남은 일 ${openTotal}개${overdue.length ? ` · <span class="warn-t">밀린 일 ${overdue.length}개</span>` : ''}</div></div>
       <span class="spacer"></span>
       ${!pip && 'documentPictureInPicture' in window ? '<button class="btn" id="pinTop" title="다른 프로그램 위에 항상 떠 있는 작은 창으로 엽니다">📌 항상 위</button>' : ''}
-      <button class="btn icon" id="miniView" title="보기 설정: 볼 프로젝트·카테고리 고르기" aria-label="보기 설정">⚙</button>
+      <button class="btn icon" id="miniRefresh" title="새로고침" aria-label="새로고침">⟳</button>
+      <button class="btn icon" id="miniView" title="보기 설정: 볼 프로젝트·카테고리 고르기, 색 고르기" aria-label="보기 설정">⚙</button>
       <button class="btn icon" id="miniAdd" title="오늘 일정 추가" aria-label="오늘 일정 추가">+</button>
     </div>
-    <div class="mini-chips">${(allProjects || projects).map((p) => {
-      const on = projects.some((x) => x.id === p.id);
-      return `<button class="mchip ${on ? 'on' : 'off'}" data-toggle-p="${p.id}" style="--pc:${projectColor(p, allProjects || projects)}" aria-pressed="${on}" title="${on ? '누르면 숨김' : '누르면 보임'}">${esc(p.name)}</button>`;
-    }).join('')}</div>
+    <div class="mini-chips">${projects.map((p) => `<button class="mchip" data-jump-p="${p.id}" title="${esc(p.name)}(으)로 이동"><span class="dot" style="background:${projectColor(p, allProjects || projects)}"></span>${esc(p.name)}</button>`).join('')}</div>
     ${projects.map((p) => {
       const pi = (allProjects || projects).findIndex((x) => x.id === p.id);
       const pcol = projectColor(p, allProjects || projects);
@@ -1177,7 +1177,7 @@ function miniHtml({ today, projects, todays, overdue, allProjects }, { pip = fal
       const over = (overP[p.id] || []).sort((a, b) => endOf(a).localeCompare(endOf(b)));
       const openN = open.length + over.length;
       const collapsed = miniSectionCollapsed(p.id, openN, done.length);
-      return `<section class="mini-proj ${collapsed ? 'is-collapsed' : ''}" style="--pc:${pcol}">
+      return `<section class="mini-proj ${collapsed ? 'is-collapsed' : ''}" data-pid="${p.id}" style="--pc:${pcol}">
         <div class="ph mini-ph" data-fold="${p.id}" role="button" tabindex="0" aria-expanded="${!collapsed}" title="${collapsed ? '펼치기' : '접기'}">
           <span class="fold">${collapsed ? '▸' : '▾'}</span><span class="dot" style="background:${pcol}"></span><span class="pn">${esc(p.name)}</span>
           ${over.length ? `<span class="pc has-over" title="밀린 일">밀림 ${over.length}</span>` : ''}
@@ -1205,13 +1205,26 @@ function bindMini(root, data, rerender) {
   root.querySelectorAll('[data-fold]').forEach((el) => el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.click(); } }));
   root.addEventListener('click', async (e) => {
     if (e.target.closest('.goto')) return;
-    const chip = e.target.closest('[data-toggle-p]');
+    const chip = e.target.closest('[data-jump-p]');
     if (chip) {
-      const v = viewPrefs();
-      const pid = Number(chip.dataset.toggleP);
-      v.p = v.p.includes(pid) ? v.p.filter((x) => x !== pid) : [...v.p, pid];
-      saveViewPrefs(v);
-      return refreshAllMini();
+      const pid = Number(chip.dataset.jumpP);
+      const sec = root.querySelector(`.mini-proj[data-pid="${pid}"]`);
+      if (sec?.classList.contains('is-collapsed')) {
+        setMiniFold(pid, false);
+        await rerender();
+      }
+      const target = (rerender === renderPip ? pip?.root : root.ownerDocument).querySelector(`.mini-proj[data-pid="${pid}"]`);
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        target.classList.remove('flash');
+        void target.offsetWidth;
+        target.classList.add('flash');
+      }
+      return;
+    }
+    if (e.target.closest('#miniRefresh')) {
+      if (rerender === renderPip) return renderPip();
+      return location.reload();
     }
     const fold = e.target.closest('[data-fold]');
     if (fold) {
