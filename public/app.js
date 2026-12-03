@@ -1163,6 +1163,10 @@ function miniHtml({ today, projects, todays, overdue, allProjects }, { pip = fal
       <button class="btn icon" id="miniView" title="보기 설정: 볼 프로젝트·카테고리 고르기" aria-label="보기 설정">⚙</button>
       <button class="btn icon" id="miniAdd" title="오늘 일정 추가" aria-label="오늘 일정 추가">+</button>
     </div>
+    <div class="mini-chips">${(allProjects || projects).map((p) => {
+      const on = projects.some((x) => x.id === p.id);
+      return `<button class="mchip ${on ? 'on' : 'off'}" data-toggle-p="${p.id}" style="--pc:${projectColor(p, allProjects || projects)}" aria-pressed="${on}" title="${on ? '누르면 숨김' : '누르면 보임'}">${esc(p.name)}</button>`;
+    }).join('')}</div>
     ${projects.map((p) => {
       const pi = (allProjects || projects).findIndex((x) => x.id === p.id);
       const pcol = projectColor(p, allProjects || projects);
@@ -1173,7 +1177,7 @@ function miniHtml({ today, projects, todays, overdue, allProjects }, { pip = fal
       const over = (overP[p.id] || []).sort((a, b) => endOf(a).localeCompare(endOf(b)));
       const openN = open.length + over.length;
       const collapsed = miniSectionCollapsed(p.id, openN, done.length);
-      return `<section class="mini-proj ${collapsed ? 'is-collapsed' : ''}">
+      return `<section class="mini-proj ${collapsed ? 'is-collapsed' : ''}" style="--pc:${pcol}">
         <div class="ph mini-ph" data-fold="${p.id}" role="button" tabindex="0" aria-expanded="${!collapsed}" title="${collapsed ? '펼치기' : '접기'}">
           <span class="fold">${collapsed ? '▸' : '▾'}</span><span class="dot" style="background:${pcol}"></span><span class="pn">${esc(p.name)}</span>
           ${over.length ? `<span class="pc has-over" title="밀린 일">밀림 ${over.length}</span>` : ''}
@@ -1201,6 +1205,14 @@ function bindMini(root, data, rerender) {
   root.querySelectorAll('[data-fold]').forEach((el) => el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.click(); } }));
   root.addEventListener('click', async (e) => {
     if (e.target.closest('.goto')) return;
+    const chip = e.target.closest('[data-toggle-p]');
+    if (chip) {
+      const v = viewPrefs();
+      const pid = Number(chip.dataset.toggleP);
+      v.p = v.p.includes(pid) ? v.p.filter((x) => x !== pid) : [...v.p, pid];
+      saveViewPrefs(v);
+      return refreshAllMini();
+    }
     const fold = e.target.closest('[data-fold]');
     if (fold) {
       const sec = fold.closest('.mini-proj');
@@ -1658,6 +1670,20 @@ async function renderSettings() {
     boot();
   };
 }
+
+// ---------- 새 버전 자동 적용 ----------
+// 앱으로 설치한 창은 새로고침을 잘 안 하므로, 몇 분마다 새 버전이 있는지 보고 있으면 다시 불러온다.
+const APP_VER = (document.querySelector('script[src*="app.js?v="]')?.getAttribute('src').match(/v=(\d+)/) || [])[1];
+async function checkForUpdate() {
+  try {
+    if ($modal.innerHTML || MAIN_UI.modal.innerHTML) return; // 입력 중에는 건드리지 않는다
+    const html = await (await fetch('/', { cache: 'no-store' })).text();
+    const v = (html.match(/app\.js\?v=(\d+)/) || [])[1];
+    if (v && APP_VER && v !== APP_VER) location.reload();
+  } catch {}
+}
+setInterval(checkForUpdate, 3 * 60000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkForUpdate(); });
 
 // ---------- start ----------
 if ('serviceWorker' in navigator) {

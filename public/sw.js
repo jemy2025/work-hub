@@ -1,6 +1,6 @@
 // Work Hub service worker: push notifications + basic offline shell.
-const CACHE = 'work-hub-v41';
-const SHELL = ['/', '/app.css?v=41', '/app.js?v=39', '/icon.svg', '/icon-192.png'];
+const CACHE = 'work-hub-v42';
+const SHELL = ['/', '/app.css?v=42', '/app.js?v=42', '/icon.svg', '/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

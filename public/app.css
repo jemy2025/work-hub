@@ -692,3 +692,18 @@ main.mini { padding: 10px 10px 16px; }
   .note-body { font-size: 15px; }
   .note-kind { font-size: 14px; }
 }
+
+/* 미니 보기 · 항상 위 창: 프로젝트 색 */
+.mini-proj { border-left: 5px solid var(--pc); background: color-mix(in srgb, var(--pc) 12%, var(--surface)); }
+.mini-proj .mini-ph { background: color-mix(in srgb, var(--pc) 22%, transparent); margin: -2px -2px 4px; padding-left: 8px; padding-right: 6px; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .mini-proj { background: color-mix(in srgb, var(--pc) 45%, var(--surface)); border-left-color: color-mix(in srgb, var(--pc) 60%, #ffffff); border-color: color-mix(in srgb, var(--pc) 50%, var(--border)); }
+  :root:not([data-theme="light"]) .mini-proj .mini-ph { background: var(--pc); color: #f2f4f8; }
+  :root:not([data-theme="light"]) .mini-proj .mi:hover { background: rgba(0,0,0,.18); }
+}
+/* 미니: 프로젝트 고르기 버튼 줄 (누르면 보이기/숨기기) */
+.mini-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 2px 10px; }
+.mchip { border: 1px solid color-mix(in srgb, var(--pc) 70%, var(--border)); background: color-mix(in srgb, var(--pc) 30%, var(--surface)); color: var(--text); font: inherit; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; cursor: pointer; }
+.mchip.off { background: transparent; color: var(--faint); border-style: dashed; text-decoration: line-through; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .mchip.on { background: var(--pc); color: #f2f4f8; border-color: color-mix(in srgb, var(--pc) 60%, #ffffff); } }
+@media (max-width: 820px) and (pointer: coarse) { .mchip { font-size: 15px; padding: 7px 13px; } }
