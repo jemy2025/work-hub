@@ -637,6 +637,14 @@ function viewSettingsModal(all, onSaved) {
   );
 }
 
+// 지금 고른 프로젝트 (버튼을 누르면 노란 테두리로 표시, 기억함)
+function selectedProject() {
+  try { return Number(localStorage.getItem('wh_selected_p')) || null; } catch { return null; }
+}
+function setSelectedProject(pid) {
+  try { localStorage.setItem('wh_selected_p', String(pid)); } catch {}
+}
+
 function catMerged(pid) {
   try { return localStorage.getItem(`wh_cat_merged_${pid}`) === '1'; } catch { return false; }
 }
@@ -722,7 +730,8 @@ async function renderGrid() {
   const hiddenCount = allProjects.length - projects.length + viewPrefs().c.length;
   const pColor = (p) => projectColor(p, allProjects);
   const nav = main.querySelector('#projnav');
-  nav.innerHTML = `${projects.map((p) => `<button class="pchip" data-jump="${p.id}" style="--pc:${pColor(p)}"><span class="dot" style="background:${pColor(p)}"></span>${esc(p.name)}</button>`).join('')}
+  const selP = selectedProject();
+  nav.innerHTML = `${projects.map((p) => `<button class="pchip ${selP === p.id ? 'selected' : ''}" aria-pressed="${selP === p.id}" data-jump="${p.id}" style="--pc:${pColor(p)}"><span class="dot" style="background:${pColor(p)}"></span>${esc(p.name)}</button>`).join('')}
     <button class="pchip settings" id="viewset">⚙ 보기 설정${hiddenCount ? ` <span class="hid">숨김 ${hiddenCount}</span>` : ''}</button>`;
   nav.querySelector('#viewset').onclick = () => viewSettingsModal(allProjects, () => { state.freshGrid = true; renderGrid(); });
   const sum = main.querySelector('#summary');
@@ -785,7 +794,7 @@ async function renderGrid() {
         const toggle = (p.categories || []).length
           ? `<button class="view-toggle" data-merge="${p.id}" title="${hasCats ? '한 칸에 카테고리 소제목으로 모아 봅니다' : '카테고리별 칸으로 나눠 봅니다'}">${hasCats ? '모아 보기' : '넓게 보기'}</button>`
           : '';
-        return `<th class="proj-th ${hasCats ? 'has-cats' : ''} ${projects.indexOf(p) % 2 ? 'alt' : ''}" data-pid="${p.id}" style="--pc:${pc}" ${hasCats ? `colspan="${span(p)}"` : twoRows ? 'rowspan="2"' : ''}><div class="ph-wrap"><a class="ph" href="#/project/${p.id}" title="${esc(p.name)}"><span class="dot" style="background:${pc}"></span><span class="pn">${esc(p.name)}</span><span class="pc">${openCount[p.id] || 0}</span></a>${toggle}</div></th>`;
+        return `<th class="proj-th ${hasCats ? 'has-cats' : ''} ${projects.indexOf(p) % 2 ? 'alt' : ''} ${selectedProject() === p.id ? 'selected' : ''}" data-pid="${p.id}" style="--pc:${pc}" ${hasCats ? `colspan="${span(p)}"` : twoRows ? 'rowspan="2"' : ''}><div class="ph-wrap"><a class="ph" href="#/project/${p.id}" title="${esc(p.name)}"><span class="dot" style="background:${pc}"></span><span class="pn">${esc(p.name)}</span><span class="pc">${openCount[p.id] || 0}</span></a>${toggle}</div></th>`;
       })
       .join('')}</tr>${twoRows ? `<tr class="cat-row">${cols.filter((c) => c.label).map((c) => `<th class="cat-th ${cols.find((x) => x.p.id === c.p.id) === c ? 'p-start' : ''} ${projects.indexOf(c.p) % 2 ? 'alt' : ''}" style="--pc:${c.pc}"><span>${esc(c.label)}</span></th>`).join('')}</tr>` : ''}</thead>
     <tbody>${days
@@ -817,6 +826,9 @@ async function renderGrid() {
       const wrap = box.querySelector('.grid-wrap');
       const th = box.querySelector(`th[data-pid="${b.dataset.jump}"]`);
       if (!wrap || !th) return;
+      setSelectedProject(Number(b.dataset.jump));
+      nav.querySelectorAll('.pchip[data-jump]').forEach((x) => { x.classList.toggle('selected', x === b); x.setAttribute('aria-pressed', String(x === b)); });
+      box.querySelectorAll('th.proj-th').forEach((x) => x.classList.toggle('selected', x === th));
       const dateW = box.querySelector('th.corner').getBoundingClientRect().width;
       wrap.scrollTo({ left: Math.max(0, th.offsetLeft - dateW), behavior: 'smooth' });
       th.classList.remove('flash');
@@ -1180,7 +1192,7 @@ function miniHtml({ today, projects, todays, overdue, allProjects }, { pip = fal
       <button class="btn icon" id="miniView" title="보기 설정: 볼 프로젝트·카테고리 고르기, 색 고르기" aria-label="보기 설정">⚙</button>
       <button class="btn icon" id="miniAdd" title="오늘 일정 추가" aria-label="오늘 일정 추가">+</button>
     </div>
-    <div class="mini-chips">${projects.map((p) => `<button class="mchip" data-jump-p="${p.id}" title="${esc(p.name)}(으)로 이동"><span class="dot" style="background:${projectColor(p, allProjects || projects)}"></span>${esc(p.name)}</button>`).join('')}</div>
+    <div class="mini-chips">${projects.map((p) => `<button class="mchip ${selectedProject() === p.id ? 'selected' : ''}" aria-pressed="${selectedProject() === p.id}" data-jump-p="${p.id}" title="${esc(p.name)}(으)로 이동"><span class="dot" style="background:${projectColor(p, allProjects || projects)}"></span>${esc(p.name)}</button>`).join('')}</div>
     ${projects.map((p) => {
       const pi = (allProjects || projects).findIndex((x) => x.id === p.id);
       const pcol = projectColor(p, allProjects || projects);
@@ -1191,7 +1203,7 @@ function miniHtml({ today, projects, todays, overdue, allProjects }, { pip = fal
       const over = (overP[p.id] || []).sort((a, b) => endOf(a).localeCompare(endOf(b)));
       const openN = open.length + over.length;
       const collapsed = miniSectionCollapsed(p.id, openN, done.length);
-      return `<section class="mini-proj ${collapsed ? 'is-collapsed' : ''}" data-pid="${p.id}" style="--pc:${pcol}">
+      return `<section class="mini-proj ${collapsed ? 'is-collapsed' : ''} ${selectedProject() === p.id ? 'selected' : ''}" data-pid="${p.id}" style="--pc:${pcol}">
         <div class="ph mini-ph" data-fold="${p.id}" role="button" tabindex="0" aria-expanded="${!collapsed}" title="${collapsed ? '펼치기' : '접기'}">
           <span class="fold">${collapsed ? '▸' : '▾'}</span><span class="dot" style="background:${pcol}"></span><span class="pn">${esc(p.name)}</span>
           ${over.length ? `<span class="pc has-over" title="밀린 일">밀림 ${over.length}</span>` : ''}
@@ -1222,6 +1234,9 @@ function bindMini(root, data, rerender) {
     const chip = e.target.closest('[data-jump-p]');
     if (chip) {
       const pid = Number(chip.dataset.jumpP);
+      setSelectedProject(pid);
+      root.querySelectorAll('.mchip').forEach((x) => { x.classList.toggle('selected', x === chip); x.setAttribute('aria-pressed', String(x === chip)); });
+      root.querySelectorAll('.mini-proj').forEach((x) => x.classList.toggle('selected', Number(x.dataset.pid) === pid));
       const sec = root.querySelector(`.mini-proj[data-pid="${pid}"]`);
       if (sec?.classList.contains('is-collapsed')) {
         setMiniFold(pid, false);
