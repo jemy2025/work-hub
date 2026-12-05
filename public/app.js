@@ -727,9 +727,15 @@ async function renderGrid() {
   nav.querySelector('#viewset').onclick = () => viewSettingsModal(allProjects, () => { state.freshGrid = true; renderGrid(); });
   const sum = main.querySelector('#summary');
   sum.innerHTML = `<button class="pill" id="sumToday"><span class="pill-n">${todayOpen.length}</span>오늘 할 일</button>
-    <button class="pill ${overdueAll.length ? 'warn' : ''}" id="sumOver"><span class="pill-n">${overdueAll.length}</span>밀린 일</button>`;
+    <button class="pill ${overdueAll.length ? 'warn' : ''}" id="sumOver" title="오늘 줄로 이동: 각 프로젝트 칸 맨 위에 밀린 일이 있습니다"><span class="pill-n">${overdueAll.length}</span>밀린 일</button>`;
   sum.querySelector('#sumToday').onclick = () => listModal('오늘 할 일', todayOpen, renderGrid);
-  sum.querySelector('#sumOver').onclick = () => listModal('밀린 일 (지난 날짜, 미완료)', overdueAll, renderGrid);
+  sum.querySelector('#sumOver').onclick = () => {
+    // 따로 목록을 띄우지 않고 오늘 줄(각 칸 맨 위에 밀린 일이 있는 곳)로 이동
+    if (today < start || today > end) { state.freshGrid = true; state.gridStart = mondayOf(today); return renderGrid(); }
+    const wrap = main.querySelector('.grid-wrap');
+    const row = main.querySelector('tr.today');
+    if (wrap && row) wrap.scrollTo({ top: Math.max(0, row.offsetTop - wrap.querySelector('thead').offsetHeight), behavior: 'smooth' });
+  };
 
   const box = main.querySelector('#gridbox');
   if (!projects.length) {
@@ -756,6 +762,12 @@ async function renderGrid() {
     for (let d = s.date < start ? start : s.date; d <= endOf(s) && d <= end; d = addDays(d, 1)) {
       (byKey[`${s.project_id}|${colKey(s, pById[s.project_id])}|${d}`] ||= []).push(s);
     }
+  }
+  // 밀린 일: 오늘 줄의 해당 칸 맨 위에 함께 보여 준다
+  const overByKey = {};
+  for (const s of overdueAll) {
+    const pr = pById[s.project_id];
+    if (pr) (overByKey[`${s.project_id}|${colKey(s, pr)}`] ||= []).push(s);
   }
   const openCount = {};
   for (const s of schedules) if (!s.done) openCount[s.project_id] = (openCount[s.project_id] || 0) + 1;
@@ -789,7 +801,9 @@ async function renderGrid() {
             const done = list.filter((s) => s.done);
             const expanded = state.openDone.has(key);
             const draw = (arr) => (c.merged ? groupByCategory(arr, c.p, (x) => scheduleCard(x, today, d)) : arr.map((x) => scheduleCard(x, today, d)).join(''));
-            return `<td class="cell ${c.label ? 'cat-cell' : ''} ${c.merged ? 'merged-cell' : ''} ${cols.find((x) => x.p.id === c.p.id) === c ? 'p-start' : ''} ${projects.indexOf(c.p) % 2 ? 'alt' : ''}" data-p="${c.p.id}" data-c="${c.cat ? c.cat.id : ''}" data-d="${d}" style="--pc:${c.pc}">${draw(open)}${
+            const overList = d === today ? (overByKey[`${c.p.id}|${c.ck}`] || []).sort((a, b) => endOf(a).localeCompare(endOf(b))) : [];
+            const overHtml = overList.length ? `<div class="sub-h over-h">밀린 일 ${overList.length}</div>${overList.map((x) => scheduleCard(x, today, null)).join('')}${open.length ? '<div class="sub-h">오늘</div>' : ''}` : '';
+            return `<td class="cell ${c.label ? 'cat-cell' : ''} ${c.merged ? 'merged-cell' : ''} ${cols.find((x) => x.p.id === c.p.id) === c ? 'p-start' : ''} ${projects.indexOf(c.p) % 2 ? 'alt' : ''}" data-p="${c.p.id}" data-c="${c.cat ? c.cat.id : ''}" data-d="${d}" style="--pc:${c.pc}">${overHtml}${draw(open)}${
               done.length
                 ? `<button class="done-toggle" data-key="${key}">${expanded ? '▾' : '▸'} 완료 ${done.length}개</button>${expanded ? `<div class="done-list">${draw(done)}</div>` : ''}`
                 : ''
@@ -826,7 +840,7 @@ async function renderGrid() {
     box.querySelectorAll('.cat-th').forEach((th) => (th.style.top = `${h1}px`));
   }
 
-  const sMap = Object.fromEntries(schedules.map((s) => [s.id, s]));
+  const sMap = Object.fromEntries([...overdueAll, ...schedules].map((s) => [s.id, s]));
   const table = box.querySelector('table');
   table.addEventListener('click', async (e) => {
     const toggle = e.target.closest('.done-toggle');
@@ -973,7 +987,7 @@ async function renderProject(pid) {
       </div>
     </div>`;
 
-  const sMap = Object.fromEntries(schedules.map((s) => [s.id, s]));
+  const sMap = Object.fromEntries([...overdueAll, ...schedules].map((s) => [s.id, s]));
   main.querySelectorAll('li[data-s]').forEach((li) => {
     const s = sMap[li.dataset.s];
     li.querySelector('[data-edit]').onclick = () => scheduleModal({ schedule: s, onSaved: reload });
